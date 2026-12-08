@@ -47,8 +47,14 @@ Either way you need Rust 1.85 or newer. soru needs git 2.34 or newer on your `PA
 ## Usage
 
 ```
-soru push <dir> <target> [options]
+soru push [<dir>] [<target>] [options]    # send a folder to <target>
+soru pull [<target>] [<dir>] [--merge]    # download a folder, or update one
+soru status [<dir>]                       # what a push or pull would do
 ```
+
+After the first push or pull, a folder remembers its target, so inside it a bare `soru push`, `soru pull` or `soru status` is enough.
+
+### Push options
 
 | Option | What it does |
 |---|---|
@@ -88,6 +94,23 @@ soru: pushed 1dcc2abe268f to main:data/reports (on top of ebb101e4c75e)
 
 In replace mode, soru asks before deleting more than 10 files upstream. Without a terminal (CI, agents) it refuses instead, until you pass `-y`.
 
+## Track and sync
+
+soru remembers what each folder last synced with, in a `.soru/` folder inside it (never pushed). That's how it tells "you deleted this" from "someone else added this":
+
+```sh
+soru pull anistark/soru:data/reports     # downloads just that folder into ./reports
+cd reports
+# ...edit, add, delete files...
+soru status                              # to push, to pull, conflicts
+soru push                                # sends your changes, keeps everyone else's
+```
+
+- **Your changes go up, theirs stay.** A file someone else added or changed since your last sync is kept upstream, not overwritten, and `soru pull` brings it down.
+- **Both sides changed a file:** `soru push` stops with exit code 3. Run `soru pull --merge`: text files are merged, with conflict markers where the edits overlap. For binary files, upstream's copy is put in `.soru/theirs/`. Resolve, then push again. soru won't push a file that still has conflict markers.
+- **`.soruignore`** (same syntax as `.gitignore`) lists files that stay local: never pushed, never overwritten by a pull.
+- A folder soru hasn't pushed or pulled yet behaves as described above under replace, overlay and add. Pushing a tracked folder to a different target works like that too, and leaves its tracking alone.
+
 ## Target syntax
 
 ```
@@ -102,7 +125,7 @@ In replace mode, soru asks before deleting more than 10 files upstream. Without 
 
 ## Conflicts
 
-soru never overwrites a change it hasn't seen. The push is fast-forward only, so it lands only if the branch hasn't moved since soru looked. If it has moved:
+soru never overwrites a change it hasn't seen. For a tracked folder that's decided file by file (see above). Every push is fast-forward only, so it lands only if the branch hasn't moved since soru looked. If it has moved, a tracked folder is checked again file by file. For a folder that isn't tracked yet:
 
 - **Someone changed another path:** soru rebuilds its commit on the new tip and tries again (up to 3 times).
 - **Someone changed your path:** soru stops with exit code 3, lists their changes and pushes nothing.
@@ -114,7 +137,7 @@ soru never overwrites a change it hasn't seen. The push is fast-forward only, so
 | 0 | Pushed, or nothing to push |
 | 1 | Error (network, git missing, refused deletion, anything unexpected) |
 | 2 | Usage error (bad arguments or target) |
-| 3 | Conflict: the target path changed upstream, or exists in `add` mode |
+| 3 | Conflict: changed on both sides, or exists in `add` mode, or a pull left files to resolve |
 | 4 | The host refused (auth, permissions, protected branch, server hook) |
 
 ## How it works

@@ -50,6 +50,15 @@ pub fn deleted(changes: &[Change], target: &str) -> Vec<String> {
         .collect()
 }
 
+/// `1 file`, `3 files`.
+pub fn files(n: usize) -> String {
+    if n == 1 {
+        "1 file".to_string()
+    } else {
+        format!("{n} files")
+    }
+}
+
 /// `target/rel`, for paths relative to the pushed folder.
 pub fn join(target: &str, rel: &str) -> String {
     format!("{target}/{rel}")

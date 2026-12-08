@@ -20,7 +20,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
-    Change, ChangeKind, DirTree, EMPTY_TREE, Engine, Entry, Fetched, Kind, Oid, PushOutcome,
+    Change, ChangeKind, DirTree, EMPTY_TREE, Engine, Entry, Fetched, Files, Kind, Oid, PushOutcome,
+    Update,
 };
 use crate::exit::{Exit, Failure, Result};
 
@@ -226,6 +227,51 @@ impl GitCli {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 
+    /// Run `cmd` with `input` on stdin. Returns the output whatever the exit status.
+    fn run_with_input(&self, mut cmd: Command, input: &[u8], what: &str) -> Result<Output> {
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| Failure::error(format!("couldn't run git to {what}: {e}")))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(input)
+                .map_err(|e| Failure::error(format!("couldn't run git to {what}: {e}")))?;
+        }
+        child
+            .wait_with_output()
+            .map_err(|e| Failure::error(format!("couldn't run git to {what}: {e}")))
+    }
+
+    /// Point the scratch repository's excludes at the folder's `.soruignore`, and always leave
+    /// out `.soru/`. Patterns are relative to the folder, like a `.gitignore` at its root.
+    fn write_excludes(&self, dir: &Path) -> Result<()> {
+        let mut excludes = String::from("/.soru/\n");
+        match fs::read_to_string(dir.join(".soruignore")) {
+            Ok(text) => excludes.push_str(&text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(Failure::error(format!("couldn't read .soruignore: {e}")));
+            }
+        }
+        let info = self.git_dir.join("info");
+        fs::create_dir_all(&info)
+            .and_then(|()| fs::write(info.join("exclude"), excludes))
+            .map_err(|e| Failure::error(format!("couldn't set up excludes: {e}")))
+    }
+
+    /// A fresh, empty scratch index file.
+    fn fresh_index(&self, name: &str) -> Result<PathBuf> {
+        let index = self.scratch.path.join(name);
+        if index.exists() {
+            fs::remove_file(&index)
+                .map_err(|e| Failure::error(format!("couldn't reset a scratch index: {e}")))?;
+        }
+        Ok(index)
+    }
+
     /// Nested Git repositories in the folder, which `git add` would record as submodules (or
     /// refuse, when they have no commit). Uses git's own view, so ignored folders don't count.
     fn nested_repos(&self, dir: &Path) -> Result<Vec<String>> {
@@ -399,6 +445,7 @@ impl Engine for GitCli {
             cmd.env("GIT_INDEX_FILE", &self.index);
             self.run(cmd, "read the existing folder")?;
         }
+        self.write_excludes(&dir)?;
         let skipped = self.nested_repos(&dir)?;
         let removal = if seed.is_some() {
             "--ignore-removal"
@@ -510,6 +557,128 @@ impl Engine for GitCli {
         }
         let out = self.git(&args, "compare trees")?;
         parse_name_status(&out).ok_or_else(|| Failure::error("couldn't read git diff-tree output"))
+    }
+
+    fn tree_files(&mut self, tree: &Oid) -> Result<Files> {
+        let out = self.git(
+            &["ls-tree", "-r", "-z", tree.as_str()],
+            "list a folder's files",
+        )?;
+        split_nul(&out)
+            .map(|record| {
+                let (entry, path) = parse_ls_tree(record).ok_or_else(|| {
+                    Failure::error(format!("couldn't read git ls-tree output: `{record}`"))
+                })?;
+                Ok((path.to_string(), entry))
+            })
+            .collect()
+    }
+
+    fn build_tree(&mut self, base: Option<&Oid>, updates: &[Update]) -> Result<Oid> {
+        let index = self.fresh_index("index-build")?;
+        if let Some(base) = base {
+            let mut cmd = self.cmd(&["read-tree", base.as_str()]);
+            cmd.env("GIT_INDEX_FILE", &index);
+            self.run(cmd, "read a tree")?;
+        }
+        if !updates.is_empty() {
+            let mut input = Vec::new();
+            for (path, entry) in updates {
+                let line = match entry {
+                    Some(e) => format!("{} {}\t{path}", e.mode, e.oid),
+                    None => format!("0 {}\t{path}", "0".repeat(40)),
+                };
+                input.extend_from_slice(line.as_bytes());
+                input.push(0);
+            }
+            let mut cmd = self.cmd(&["update-index", "-z", "--index-info"]);
+            cmd.env("GIT_INDEX_FILE", &index);
+            let out = self.run_with_input(cmd, &input, "build a tree")?;
+            if !out.status.success() {
+                return Err(git_failure("build a tree", &out.stderr));
+            }
+        }
+        let mut cmd = self.cmd(&["write-tree", "--missing-ok"]);
+        cmd.env("GIT_INDEX_FILE", &index);
+        let tree = self.run(cmd, "write a tree")?;
+        Ok(Oid::new(String::from_utf8_lossy(&tree).trim()))
+    }
+
+    fn checkout(&mut self, files: &Files) -> Result<PathBuf> {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let updates: Vec<Update> = files
+            .iter()
+            .map(|(p, e)| (p.clone(), Some(e.clone())))
+            .collect();
+        let tree = self.build_tree(None, &updates)?;
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dest = self.scratch.path.join(format!("checkout-{n}"));
+        fs::create_dir_all(&dest)
+            .map_err(|e| Failure::error(format!("couldn't create a scratch folder: {e}")))?;
+        let index = self.fresh_index("index-checkout")?;
+        // read-tree -u fetches every missing blob in the tree in one request.
+        let mut cmd = Command::new("git");
+        cmd.arg(format!("--work-tree={}", dest.display())).args([
+            "read-tree",
+            "-m",
+            "-u",
+            tree.as_str(),
+        ]);
+        self.prepare(&mut cmd);
+        cmd.env("GIT_INDEX_FILE", &index);
+        self.run(cmd, "download the files")?;
+        Ok(dest)
+    }
+
+    fn merge(&mut self, base: &[u8], ours: &[u8], theirs: &[u8]) -> Result<(Vec<u8>, bool)> {
+        let dir = self.scratch.path.join("merge");
+        let write = |name: &str, bytes: &[u8]| {
+            fs::create_dir_all(&dir)
+                .and_then(|()| fs::write(dir.join(name), bytes))
+                .map_err(|e| Failure::error(format!("couldn't prepare a merge: {e}")))
+        };
+        write("base", base)?;
+        write("ours", ours)?;
+        write("theirs", theirs)?;
+        let mut cmd = self.cmd(&[
+            "merge-file",
+            "-p",
+            "-L",
+            "yours",
+            "-L",
+            "base",
+            "-L",
+            "upstream",
+            "ours",
+            "base",
+            "theirs",
+        ]);
+        cmd.current_dir(&dir);
+        let out = self.output(cmd, "merge a file")?;
+        match out.status.code() {
+            Some(0) => Ok((out.stdout, false)),
+            Some(n) if (1..=127).contains(&n) => Ok((out.stdout, true)),
+            _ => Err(git_failure("merge a file", &out.stderr)),
+        }
+    }
+
+    fn ignored(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>> {
+        if paths.is_empty() || !dir.join(".soruignore").exists() {
+            return Ok(Vec::new());
+        }
+        self.write_excludes(dir)?;
+        let mut input = Vec::new();
+        for p in paths {
+            input.extend_from_slice(p.as_bytes());
+            input.push(0);
+        }
+        let cmd = self.worktree_cmd(dir, &["check-ignore", "-z", "--stdin", "--no-index"]);
+        let out = self.run_with_input(cmd, &input, "read .soruignore")?;
+        match out.status.code() {
+            Some(0) => Ok(split_nul(&out.stdout).map(String::from).collect()),
+            Some(1) => Ok(Vec::new()),
+            _ => Err(git_failure("read .soruignore", &out.stderr)),
+        }
     }
 }
 

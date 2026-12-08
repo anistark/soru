@@ -5,8 +5,9 @@
 
 pub mod git_cli;
 
+use std::collections::BTreeMap;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::exit::Result;
 
@@ -14,7 +15,7 @@ use crate::exit::Result;
 pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /// A Git object id, as hex.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Oid(String);
 
 impl Oid {
@@ -65,6 +66,33 @@ pub struct Entry {
     pub kind: Kind,
     pub oid: Oid,
 }
+
+impl Entry {
+    /// An entry whose kind follows from its mode (`040000` tree, `160000` submodule, else blob).
+    pub fn from_mode(mode: &str, oid: Oid) -> Self {
+        let kind = match mode {
+            "040000" | "40000" => Kind::Tree,
+            "160000" => Kind::Commit,
+            _ => Kind::Blob,
+        };
+        Self {
+            mode: mode.to_string(),
+            kind,
+            oid,
+        }
+    }
+
+    /// A regular file (not a symlink or submodule).
+    pub fn is_regular_file(&self) -> bool {
+        matches!(self.mode.as_str(), "100644" | "100755")
+    }
+}
+
+/// Every file under a folder (blobs, symlinks and submodules), by path relative to it.
+pub type Files = BTreeMap<String, Entry>;
+
+/// A file update for [`Engine::build_tree`]: `None` removes the path.
+pub type Update = (String, Option<Entry>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChangeKind {
@@ -148,4 +176,20 @@ pub trait Engine {
     /// Files that differ from `from` (`None`: the empty tree) to `to`, limited to `path` if
     /// given. Compares object ids only, so it never downloads file contents.
     fn changes(&mut self, from: Option<&Oid>, to: &Oid, path: Option<&str>) -> Result<Vec<Change>>;
+
+    /// Every file in `tree`, recursively. Reads trees only.
+    fn tree_files(&mut self, tree: &Oid) -> Result<Files>;
+
+    /// A tree made from `base` (`None`: empty) with `updates` applied. Doesn't need the blobs.
+    fn build_tree(&mut self, base: Option<&Oid>, updates: &[Update]) -> Result<Oid>;
+
+    /// Write `files` (downloading their contents in one batch) into a fresh scratch folder,
+    /// and return it.
+    fn checkout(&mut self, files: &Files) -> Result<PathBuf>;
+
+    /// Three-way merge of text. Returns the merged bytes and whether conflict markers remain.
+    fn merge(&mut self, base: &[u8], ours: &[u8], theirs: &[u8]) -> Result<(Vec<u8>, bool)>;
+
+    /// Which of `paths` (relative to `dir`) its `.soruignore` excludes.
+    fn ignored(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>>;
 }

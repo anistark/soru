@@ -5,50 +5,11 @@ mod common;
 use std::path::Path;
 use std::process::Command;
 
-use common::{BareRemote, Mirror, TempDir, env, git, noise, seed, write};
+#[path = "common/bin.rs"]
+mod bin;
 
-struct Run {
-    code: i32,
-    stdout: String,
-    stderr: String,
-}
-
-impl Run {
-    fn ok(&self) -> &Self {
-        assert_eq!(
-            self.code, 0,
-            "stdout:\n{}\nstderr:\n{}",
-            self.stdout, self.stderr
-        );
-        self
-    }
-}
-
-fn soru_with(args: &[&str], extra: &[(&str, &str)], removed: &[&str]) -> Run {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_soru"));
-    cmd.args(args);
-    env(&mut cmd, true);
-    for (key, value) in extra {
-        cmd.env(key, value);
-    }
-    for key in removed {
-        cmd.env_remove(key);
-    }
-    let out = cmd.output().expect("run soru");
-    Run {
-        code: out.status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-    }
-}
-
-fn soru(args: &[&str]) -> Run {
-    soru_with(args, &[], &[])
-}
-
-fn p(path: &Path) -> &str {
-    path.to_str().unwrap()
-}
+use bin::{p, soru, soru_with};
+use common::{BareRemote, Mirror, TempDir, git, noise, seed, write};
 
 /// The layout the spike tests used: a target folder with siblings at every level.
 fn spike_remote() -> (BareRemote, Mirror) {

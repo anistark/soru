@@ -1,13 +1,21 @@
 //! The push: fetch the tip, hash the folder, plan, confirm, commit, push, and on a race either
 //! retry or stop with a conflict.
+//!
+//! A tracked folder (one with `.soru/state.toml`) decides file by file against the state it
+//! last synced with, so it keeps upstream changes it hasn't seen instead of overwriting them.
+//! An untracked folder pushes like v0.1. Every successful push records the state.
 
+use std::collections::BTreeSet;
+use std::fs;
 use std::path::Path;
 
 use clap::ValueEnum;
 
-use crate::engine::{Change, EMPTY_TREE, Engine, Kind, Oid, PushOutcome};
+use crate::engine::{Change, EMPTY_TREE, Engine, Files, Kind, Oid, PushOutcome};
 use crate::exit::{Exit, Failure, Result};
 use crate::plan::{self, Counts};
+use crate::state::{self, Config, State};
+use crate::sync::{self, Conflict};
 use crate::target::Target;
 
 /// Retries after the branch moved but the target path didn't.
@@ -36,6 +44,10 @@ pub struct Request<'a> {
     pub author: Option<&'a str>,
     pub dry_run: bool,
     pub yes: bool,
+    /// The folder's tracking state. `None` pushes like v0.1.
+    pub state: Option<&'a State>,
+    /// Record the push in the folder's `.soru/` (off for a one-off push elsewhere).
+    pub record: bool,
 }
 
 /// Where messages and questions go.
@@ -64,8 +76,27 @@ pub struct Report {
     pub base: Oid,
     /// Changes inside the target path, relative to it.
     pub changes: Vec<Change>,
+    /// Upstream changes the folder doesn't have yet (tracked folders only).
+    pub to_pull: Vec<Change>,
     /// Set when something other than a folder was at the path and the folder replaces it.
     pub replaces: Option<Kind>,
+}
+
+/// What the push found at the target path on a tip.
+struct Upstream {
+    tip: Oid,
+    current: Option<crate::engine::Entry>,
+    /// The folder's tree, when there's a folder at the path.
+    tree: Option<Oid>,
+}
+
+fn look<E: Engine>(engine: &mut E, tip: Oid, path: &str) -> Result<Upstream> {
+    let current = engine.entry(&tip, path)?;
+    let tree = current
+        .as_ref()
+        .filter(|e| e.kind == Kind::Tree)
+        .map(|e| e.oid.clone());
+    Ok(Upstream { tip, current, tree })
 }
 
 pub fn run<E: Engine>(engine: &mut E, req: &Request<'_>, ui: &mut dyn Ui) -> Result<Report> {
@@ -84,10 +115,8 @@ pub fn run<E: Engine>(engine: &mut E, req: &Request<'_>, ui: &mut dyn Ui) -> Res
              downloaded"
         ));
     }
-    let mut base = fetched.tip;
-
-    let current = engine.entry(&base, path)?;
-    if let (Mode::Add, Some(entry)) = (req.mode, &current) {
+    let up = look(engine, fetched.tip, path)?;
+    if let (Mode::Add, Some(entry)) = (req.mode, &up.current) {
         return Err(Failure::new(
             Exit::Conflict,
             format!(
@@ -97,20 +126,94 @@ pub fn run<E: Engine>(engine: &mut E, req: &Request<'_>, ui: &mut dyn Ui) -> Res
         )
         .with_hint("use --mode replace or --mode overlay to update it"));
     }
-    let existing = current
-        .as_ref()
-        .filter(|e| e.kind == Kind::Tree)
-        .map(|e| e.oid.clone());
-    let replaces = current
-        .as_ref()
-        .map(|e| e.kind)
-        .filter(|k| *k != Kind::Tree);
 
-    let seed = match req.mode {
-        Mode::Overlay => existing.as_ref(),
-        Mode::Replace | Mode::Add => None,
+    let ctx = Context {
+        req,
+        branch: &branch,
+        path,
     };
-    let tree = engine.write_dir(req.dir, seed)?;
+    let (report, local) = match req.state {
+        Some(state) if req.mode != Mode::Add => tracked(engine, &ctx, state, up, ui)?,
+        _ => untracked(engine, &ctx, up, ui)?,
+    };
+
+    if req.record && report.status != Status::DryRun {
+        let synced = match &report.status {
+            Status::Pushed { commit } => commit,
+            _ => &report.base,
+        };
+        let config = Config {
+            remote: target.remote.clone(),
+            branch: branch.clone(),
+            path: path.to_string(),
+        };
+        if let Err(e) = state::save(req.dir, &config, &State::new(synced, &local, Vec::new())) {
+            ui.warn(&format!(
+                "the push worked, but soru couldn't record it in .soru/: {}",
+                e.message
+            ));
+        }
+    }
+    Ok(report)
+}
+
+struct Context<'a> {
+    req: &'a Request<'a>,
+    branch: &'a str,
+    path: &'a str,
+}
+
+impl Context<'_> {
+    fn report(&self, status: Status, up: &Upstream, changes: Vec<Change>) -> Report {
+        Report {
+            status,
+            remote: self.req.target.remote.clone(),
+            branch: self.branch.to_string(),
+            path: self.path.to_string(),
+            base: up.tip.clone(),
+            changes,
+            to_pull: Vec::new(),
+            replaces: up
+                .current
+                .as_ref()
+                .map(|e| e.kind)
+                .filter(|k| *k != Kind::Tree),
+        }
+    }
+
+    fn message(&self) -> String {
+        self.req
+            .message
+            .map_or_else(|| format!("soru: update {}", self.path), String::from)
+    }
+
+    fn refused(&self, why: Vec<String>) -> Failure {
+        Failure::new(
+            Exit::Rejected,
+            format!(
+                "{} refused the push to {}",
+                self.req.target.remote, self.branch
+            ),
+        )
+        .with_details(why)
+        .with_hint(
+            "check that you can push to this branch; a protected branch only accepts changes \
+             through a pull request",
+        )
+    }
+
+    fn gave_up(&self) -> Failure {
+        Failure::error(format!(
+            "{} kept moving; gave up after {MAX_RETRIES} retries",
+            self.branch
+        ))
+        .with_hint("nothing was pushed; try again")
+    }
+}
+
+/// Hash the folder (without seeding), warning about left-out nested repositories.
+fn hash_folder<E: Engine>(engine: &mut E, dir: &Path, ui: &mut dyn Ui) -> Result<Oid> {
+    let tree = engine.write_dir(dir, None)?;
     for skipped in &tree.skipped {
         ui.warn(&format!(
             "left out {skipped}: it's a separate git repository"
@@ -118,72 +221,67 @@ pub fn run<E: Engine>(engine: &mut E, req: &Request<'_>, ui: &mut dyn Ui) -> Res
     }
     if tree.oid.as_str() == EMPTY_TREE {
         return Err(
-            Failure::error(format!("{} has no files to push", req.dir.display())).with_hint(
-                "Git can't store an empty folder; check that .gitignore doesn't exclude everything",
+            Failure::error(format!("{} has no files to push", dir.display())).with_hint(
+                "Git can't store an empty folder; check that .gitignore and .soruignore don't \
+                 exclude everything",
             ),
         );
     }
+    Ok(tree.oid)
+}
 
-    let report = |status, base: &Oid, changes: Vec<Change>| Report {
-        status,
-        remote: target.remote.clone(),
-        branch: branch.clone(),
-        path: path.to_string(),
-        base: base.clone(),
-        changes,
-        replaces,
+/// v0.1: the path becomes the folder (replace), gains its files (overlay), or is created (add).
+fn untracked<E: Engine>(
+    engine: &mut E,
+    ctx: &Context<'_>,
+    mut up: Upstream,
+    ui: &mut dyn Ui,
+) -> Result<(Report, Files)> {
+    let req = ctx.req;
+    let local_tree = hash_folder(engine, req.dir, ui)?;
+    let local = engine.tree_files(&local_tree)?;
+    let tree = match (req.mode, &up.tree) {
+        (Mode::Overlay, Some(existing)) => engine.write_dir(req.dir, Some(existing))?.oid,
+        _ => local_tree,
     };
-
-    if existing.as_ref() == Some(&tree.oid) {
-        return Ok(report(Status::UpToDate, &base, Vec::new()));
+    if up.tree.as_ref() == Some(&tree) {
+        return Ok((ctx.report(Status::UpToDate, &up, Vec::new()), local));
     }
-    let changes = engine.changes(existing.as_ref(), &tree.oid, None)?;
+    let changes = engine.changes(up.tree.as_ref(), &tree, None)?;
     if req.dry_run {
-        return Ok(report(Status::DryRun, &base, changes));
+        return Ok((ctx.report(Status::DryRun, &up, changes), local));
     }
     if req.mode == Mode::Replace && !req.yes {
-        confirm_deletes(&changes, &branch, path, ui)?;
+        confirm_deletes(&changes, ctx.branch, ctx.path, ui)?;
     }
 
-    let default_message = format!("soru: update {path}");
-    let message = req.message.unwrap_or(&default_message);
+    let message = ctx.message();
+    let start = up.current.clone();
     let mut retries = 0;
     loop {
-        let commit = engine.commit(&base, path, &tree.oid, message, req.author)?;
-        match engine.push(&commit, &branch)? {
+        let commit = engine.commit(&up.tip, ctx.path, &tree, &message, req.author)?;
+        match engine.push(&commit, ctx.branch)? {
             PushOutcome::Pushed => {
-                return Ok(report(Status::Pushed { commit }, &base, changes));
+                return Ok((ctx.report(Status::Pushed { commit }, &up, changes), local));
             }
-            PushOutcome::Refused(why) => {
-                return Err(Failure::new(
-                    Exit::Rejected,
-                    format!("{} refused the push to {branch}", target.remote),
-                )
-                .with_details(why)
-                .with_hint(
-                    "check that you can push to this branch; a protected branch only accepts \
-                     changes through a pull request",
-                ));
-            }
+            PushOutcome::Refused(why) => return Err(ctx.refused(why)),
             PushOutcome::Stale => {
                 retries += 1;
                 if retries > MAX_RETRIES {
-                    return Err(Failure::error(format!(
-                        "{branch} kept moving; gave up after {MAX_RETRIES} retries"
-                    ))
-                    .with_hint("nothing was pushed; try again"));
+                    return Err(ctx.gave_up());
                 }
-                let tip = engine.fetch_tip(&branch)?.tip;
-                let now = engine.entry(&tip, path)?;
-                if now != current {
-                    let upstream = engine.changes(Some(&base), &tip, Some(path))?;
+                let tip = engine.fetch_tip(ctx.branch)?.tip;
+                let now = look(engine, tip, ctx.path)?;
+                if now.current != start {
+                    let upstream = engine.changes(Some(&up.tip), &now.tip, Some(ctx.path))?;
                     return Err(Failure::new(
                         Exit::Conflict,
                         format!(
-                            "conflict: {path} changed on {branch} since {} (now {}), so nothing \
-                             was pushed",
-                            base.short(),
-                            tip.short()
+                            "conflict: {} changed on {} since {} (now {}), so nothing was pushed",
+                            ctx.path,
+                            ctx.branch,
+                            up.tip.short(),
+                            now.tip.short()
                         ),
                     )
                     .with_details(
@@ -194,14 +292,156 @@ pub fn run<E: Engine>(engine: &mut E, req: &Request<'_>, ui: &mut dyn Ui) -> Res
                     .with_hint("bring those changes into your folder, then push again"));
                 }
                 ui.info(&format!(
-                    "{branch} moved ({} -> {}) but {path} is untouched, retrying",
-                    base.short(),
-                    tip.short()
+                    "{} moved ({} -> {}) but {} is untouched, retrying",
+                    ctx.branch,
+                    up.tip.short(),
+                    now.tip.short(),
+                    ctx.path
                 ));
-                base = tip;
+                up = now;
             }
         }
     }
+}
+
+/// v0.2: send local changes since the last sync, keep upstream changes, stop on conflicts.
+fn tracked<E: Engine>(
+    engine: &mut E,
+    ctx: &Context<'_>,
+    state: &State,
+    mut up: Upstream,
+    ui: &mut dyn Ui,
+) -> Result<(Report, Files)> {
+    let req = ctx.req;
+    let open = unresolved(req.dir, state);
+    if !open.is_empty() {
+        return Err(Failure::new(
+            Exit::Conflict,
+            "resolve the conflicts from your last pull before pushing",
+        )
+        .with_details(open)
+        .with_hint(
+            "edit the files to remove the conflict markers, and delete .soru/theirs/<path> once \
+             you've decided on a binary file; then push",
+        ));
+    }
+
+    let local_tree = hash_folder(engine, req.dir, ui)?;
+    let local = engine.tree_files(&local_tree)?;
+    let base = state.files();
+    let overlay = req.mode == Mode::Overlay;
+    let message = ctx.message();
+    let mut retries = 0;
+    loop {
+        let upstream = match &up.tree {
+            Some(tree) => engine.tree_files(tree)?,
+            None => Files::new(),
+        };
+        let all: BTreeSet<String> = local
+            .keys()
+            .chain(base.keys())
+            .chain(upstream.keys())
+            .cloned()
+            .collect();
+        let ignored: BTreeSet<String> = engine
+            .ignored(req.dir, &all.into_iter().collect::<Vec<_>>())?
+            .into_iter()
+            .collect();
+        let decision = sync::decide(&local, &base, &upstream, overlay, &|p| ignored.contains(p));
+        if !decision.conflicts.is_empty() {
+            return Err(conflict_failure(ctx, &decision.conflicts));
+        }
+        let changes = decision.send_changes(&upstream);
+        let to_pull = decision.take_changes(&local);
+        let with_pull = |mut r: Report| {
+            r.to_pull = to_pull.clone();
+            r
+        };
+        if decision.send.is_empty() {
+            return Ok((
+                with_pull(ctx.report(Status::UpToDate, &up, Vec::new())),
+                local,
+            ));
+        }
+        if retries == 0 {
+            if req.dry_run {
+                return Ok((with_pull(ctx.report(Status::DryRun, &up, changes)), local));
+            }
+            if req.mode == Mode::Replace && !req.yes {
+                confirm_deletes(&changes, ctx.branch, ctx.path, ui)?;
+            }
+        }
+        let tree = engine.build_tree(up.tree.as_ref(), &decision.send)?;
+        if tree.as_str() == EMPTY_TREE {
+            return Err(Failure::error(format!(
+                "this push would leave {} empty, and Git can't store an empty folder",
+                ctx.path
+            ))
+            .with_hint("keep at least one file in the folder"));
+        }
+        let commit = engine.commit(&up.tip, ctx.path, &tree, &message, req.author)?;
+        match engine.push(&commit, ctx.branch)? {
+            PushOutcome::Pushed => {
+                return Ok((
+                    with_pull(ctx.report(Status::Pushed { commit }, &up, changes)),
+                    local,
+                ));
+            }
+            PushOutcome::Refused(why) => return Err(ctx.refused(why)),
+            PushOutcome::Stale => {
+                retries += 1;
+                if retries > MAX_RETRIES {
+                    return Err(ctx.gave_up());
+                }
+                let tip = engine.fetch_tip(ctx.branch)?.tip;
+                ui.info(&format!(
+                    "{} moved ({} -> {}), checking your changes against it",
+                    ctx.branch,
+                    up.tip.short(),
+                    tip.short()
+                ));
+                up = look(engine, tip, ctx.path)?;
+            }
+        }
+    }
+}
+
+fn conflict_failure(ctx: &Context<'_>, conflicts: &[Conflict]) -> Failure {
+    Failure::new(
+        Exit::Conflict,
+        format!(
+            "conflict: {} changed on both sides of {}:{}, so nothing was pushed",
+            plan::files(conflicts.len()),
+            ctx.branch,
+            ctx.path
+        ),
+    )
+    .with_details(
+        conflicts
+            .iter()
+            .map(|c| format!("{}  ({})", plan::join(ctx.path, &c.path), c.describe())),
+    )
+    .with_hint("run `soru pull --merge` to bring their changes in, resolve them, then push")
+}
+
+/// Paths still in conflict from `soru pull --merge`: a `.soru/theirs/` copy exists, or the file
+/// still has conflict markers.
+pub fn unresolved(dir: &Path, state: &State) -> Vec<String> {
+    state
+        .conflicts
+        .iter()
+        .filter(|p| state::theirs_path(dir, p).exists() || has_markers(&dir.join(p)))
+        .cloned()
+        .collect()
+}
+
+fn has_markers(file: &Path) -> bool {
+    let Ok(bytes) = fs::read(file) else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines = text.lines();
+    lines.any(|l| l.starts_with("<<<<<<< ")) && text.lines().any(|l| l.starts_with(">>>>>>> "))
 }
 
 fn confirm_deletes(changes: &[Change], branch: &str, path: &str, ui: &mut dyn Ui) -> Result<()> {
@@ -233,11 +473,11 @@ fn confirm_deletes(changes: &[Change], branch: &str, path: &str, ui: &mut dyn Ui
 #[cfg(test)]
 mod tests {
     use std::env;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use super::*;
     use crate::engine::git_cli::GitCli;
-    use crate::engine::{DirTree, Entry, Fetched};
+    use crate::engine::{DirTree, Entry, Fetched, Update};
     use crate::testutil::{BareRemote, HERMETIC, IDENTITY, Mirror, TempDir, seed, write};
 
     /// Records messages; answers questions with `answer`.
@@ -267,13 +507,15 @@ mod tests {
         }
     }
 
-    /// Runs `before` right before the first push, to simulate someone else pushing in between.
-    struct Racing<'a> {
+    /// A `GitCli` that runs `hook` right before each push, to simulate someone else pushing in
+    /// between. Counts the pushes.
+    struct Hooked<'a> {
         inner: GitCli,
-        before: Option<Box<dyn FnOnce() + 'a>>,
+        hook: Box<dyn FnMut(&str) + 'a>,
+        pushes: u32,
     }
 
-    impl Engine for Racing<'_> {
+    impl Engine for Hooked<'_> {
         fn default_branch(&mut self) -> Result<String> {
             self.inner.default_branch()
         }
@@ -297,9 +539,8 @@ mod tests {
             self.inner.commit(parent, path, subtree, message, author)
         }
         fn push(&mut self, commit: &Oid, branch: &str) -> Result<PushOutcome> {
-            if let Some(before) = self.before.take() {
-                before();
-            }
+            self.pushes += 1;
+            (self.hook)(branch);
             self.inner.push(commit, branch)
         }
         fn changes(
@@ -309,6 +550,21 @@ mod tests {
             path: Option<&str>,
         ) -> Result<Vec<Change>> {
             self.inner.changes(from, to, path)
+        }
+        fn tree_files(&mut self, tree: &Oid) -> Result<Files> {
+            self.inner.tree_files(tree)
+        }
+        fn build_tree(&mut self, base: Option<&Oid>, updates: &[Update]) -> Result<Oid> {
+            self.inner.build_tree(base, updates)
+        }
+        fn checkout(&mut self, files: &Files) -> Result<PathBuf> {
+            self.inner.checkout(files)
+        }
+        fn merge(&mut self, base: &[u8], ours: &[u8], theirs: &[u8]) -> Result<(Vec<u8>, bool)> {
+            self.inner.merge(base, ours, theirs)
+        }
+        fn ignored(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>> {
+            self.inner.ignored(dir, paths)
         }
     }
 
@@ -335,20 +591,35 @@ mod tests {
             author: None,
             dry_run: false,
             yes: false,
+            state: None,
+            record: true,
         }
     }
 
+    /// Run a push with the folder's saved state, like the CLI does. `before` runs once, right
+    /// before the first push.
     fn run_on(
         url: &str,
         hermetic: bool,
         req: &Request<'_>,
         before: Option<Box<dyn FnOnce() + '_>>,
     ) -> Result<Report> {
-        let mut engine = Racing {
-            inner: engine(url, hermetic),
-            before,
+        let saved = state::load_state(req.dir).unwrap();
+        let req = Request {
+            state: saved.as_ref(),
+            ..*req
         };
-        run(&mut engine, req, &mut Quiet::new())
+        let mut once = before;
+        let mut engine = Hooked {
+            inner: engine(url, hermetic),
+            hook: Box::new(move |_| {
+                if let Some(f) = once.take() {
+                    f();
+                }
+            }),
+            pushes: 0,
+        };
+        run(&mut engine, &req, &mut Quiet::new())
     }
 
     /// Every push scenario, against any remote soru can push to. It works on a fresh branch so
@@ -506,58 +777,18 @@ mod tests {
         let t = target(&remote.url, "main", "a");
         let req = request(local.path(), &t, Mode::Replace);
 
-        struct AlwaysMoving<'a> {
-            inner: GitCli,
-            mirror: &'a Mirror,
-            n: u32,
-        }
-        impl Engine for AlwaysMoving<'_> {
-            fn default_branch(&mut self) -> Result<String> {
-                self.inner.default_branch()
-            }
-            fn fetch_tip(&mut self, branch: &str) -> Result<Fetched> {
-                self.inner.fetch_tip(branch)
-            }
-            fn entry(&mut self, treeish: &Oid, path: &str) -> Result<Option<Entry>> {
-                self.inner.entry(treeish, path)
-            }
-            fn write_dir(&mut self, dir: &Path, seed: Option<&Oid>) -> Result<DirTree> {
-                self.inner.write_dir(dir, seed)
-            }
-            fn commit(
-                &mut self,
-                parent: &Oid,
-                path: &str,
-                subtree: &Oid,
-                message: &str,
-                author: Option<&str>,
-            ) -> Result<Oid> {
-                self.inner.commit(parent, path, subtree, message, author)
-            }
-            fn push(&mut self, commit: &Oid, branch: &str) -> Result<PushOutcome> {
-                self.n += 1;
-                self.mirror
-                    .commit_on(branch, "elsewhere.txt", &format!("{}\n", self.n));
-                self.inner.push(commit, branch)
-            }
-            fn changes(
-                &mut self,
-                from: Option<&Oid>,
-                to: &Oid,
-                path: Option<&str>,
-            ) -> Result<Vec<Change>> {
-                self.inner.changes(from, to, path)
-            }
-        }
-
-        let mut engine = AlwaysMoving {
+        let mut n = 0;
+        let mut engine = Hooked {
             inner: engine(&remote.url, true),
-            mirror: &mirror,
-            n: 0,
+            hook: Box::new(|branch| {
+                n += 1;
+                mirror.commit_on(branch, "elsewhere.txt", &format!("{n}\n"));
+            }),
+            pushes: 0,
         };
         let err = run(&mut engine, &req, &mut Quiet::new()).unwrap_err();
         assert_eq!(err.exit, Exit::Error);
         assert!(err.message.contains("gave up after 3 retries"), "{err}");
-        assert_eq!(engine.n, MAX_RETRIES + 1);
+        assert_eq!(engine.pushes, MAX_RETRIES + 1);
     }
 }

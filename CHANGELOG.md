@@ -4,6 +4,20 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+- `soru pull <target> [dir]` downloads just one folder of a repository, without cloning it (one batched download of that folder's files).
+- Folders are now tracked: every pull and push records, in `<dir>/.soru/`, where the folder goes and what it last synced with. Inside a tracked folder, a bare `soru push`, `soru pull` or `soru status` is enough.
+- Pushing a tracked folder sends only your changes since the last sync and keeps everyone else's: a file someone else added or changed is no longer overwritten or deleted.
+- `soru status` shows what a push would send, what a pull would bring and what conflicts, from tree listings only.
+- `soru pull --merge` merges files changed on both sides: text with conflict markers where edits overlap, binary files by putting upstream's copy in `.soru/theirs/`. soru won't push a file until its conflict is resolved.
+- `.soruignore` lists files that stay local: never pushed, never overwritten by a pull.
+- `soru push` with no arguments pushes the current folder; a single argument can be the folder or the target.
+
+### Changed
+- A push to a tracked folder that conflicts now reports it file by file, and retries file by file when the branch moves.
+- Pushing a tracked folder to a different target works as before and leaves the folder's tracking alone.
+- `.soru/` is never pushed, even from untracked folders.
+
 ## [0.1.0] - 2026-12-08
 
 First release.
