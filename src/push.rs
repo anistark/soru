@@ -11,7 +11,9 @@ use std::path::Path;
 
 use clap::ValueEnum;
 
-use crate::engine::{Change, EMPTY_TREE, Engine, Files, Kind, Oid, PushOutcome};
+use crate::engine::{
+    Change, CommitSpec, EMPTY_TREE, Engine, Fetched, Files, Kind, Oid, PushOutcome,
+};
 use crate::exit::{Exit, Failure, Result};
 use crate::plan::{self, Counts};
 use crate::state::{self, Config, State};
@@ -48,6 +50,17 @@ pub struct Request<'a> {
     pub state: Option<&'a State>,
     /// Record the push in the folder's `.soru/` (off for a one-off push elsewhere).
     pub record: bool,
+    /// Push to this branch instead of the target's, starting it from the target branch's tip
+    /// when it doesn't exist yet.
+    pub branch: Option<&'a str>,
+    /// Passed to `git push -o`.
+    pub push_options: &'a [String],
+    /// Sign the commit; `None` follows the user's `commit.gpgsign`.
+    pub sign: Option<bool>,
+    /// Add a `Signed-off-by:` trailer for the committer.
+    pub signoff: bool,
+    /// `Name <email>` for `Co-authored-by:` trailers.
+    pub co_authors: &'a [String],
 }
 
 /// Where messages and questions go.
@@ -80,6 +93,10 @@ pub struct Report {
     pub to_pull: Vec<Change>,
     /// Set when something other than a folder was at the path and the folder replaces it.
     pub replaces: Option<Kind>,
+    /// With `--branch`: the target branch the change is meant for.
+    pub into: Option<String>,
+    /// Whether `branch` exists upstream after this run (it existed, or the push created it).
+    pub branch_exists: bool,
 }
 
 /// What the push found at the target path on a tip.
@@ -102,16 +119,22 @@ fn look<E: Engine>(engine: &mut E, tip: Oid, path: &str) -> Result<Upstream> {
 pub fn run<E: Engine>(engine: &mut E, req: &Request<'_>, ui: &mut dyn Ui) -> Result<Report> {
     let target = req.target;
     let path = target.path.as_str();
-    let branch = match &target.branch {
+    let base_branch = match &target.branch {
         Some(branch) => branch.clone(),
         None => engine.default_branch()?,
     };
+    let dest = req.branch.map_or_else(|| base_branch.clone(), String::from);
 
-    ui.info(&format!("fetching {branch} from {}", target.remote));
-    let fetched = engine.fetch_tip(&branch)?;
+    ui.info(&format!("fetching {dest} from {}", target.remote));
+    let (fetched, existed) = fetch_dest(engine, &dest, req.branch.map(|_| base_branch.as_str()))?;
+    if !existed {
+        ui.info(&format!(
+            "{dest} doesn't exist yet; starting it from {base_branch}"
+        ));
+    }
     if !fetched.filtered {
         ui.warn(&format!(
-            "the server doesn't support filtered fetches, so one full snapshot of {branch} was \
+            "the server doesn't support filtered fetches, so one full snapshot of {dest} was \
              downloaded"
         ));
     }
@@ -120,34 +143,83 @@ pub fn run<E: Engine>(engine: &mut E, req: &Request<'_>, ui: &mut dyn Ui) -> Res
         return Err(Failure::new(
             Exit::Conflict,
             format!(
-                "{path} already exists on {branch} (a {}), and --mode add never overwrites",
+                "{path} already exists on {dest} (a {}), and --mode add never overwrites",
                 entry.kind.noun()
             ),
         )
         .with_hint("use --mode replace or --mode overlay to update it"));
     }
 
-    let ctx = Context {
-        req,
-        branch: &branch,
-        path,
-    };
-    let (report, local) = match req.state {
-        Some(state) if req.mode != Mode::Add => tracked(engine, &ctx, state, up, ui)?,
-        _ => untracked(engine, &ctx, up, ui)?,
+    let mut message = req
+        .message
+        .map_or_else(|| format!("soru: update {path}"), String::from);
+    let mut trailers = Vec::new();
+    if req.signoff && !req.dry_run {
+        trailers.push(format!("Signed-off-by: {}", engine.identity()?));
+    }
+    trailers.extend(
+        req.co_authors
+            .iter()
+            .map(|who| format!("Co-authored-by: {who}")),
+    );
+    if !trailers.is_empty() {
+        message = format!("{}\n\n{}", message.trim_end(), trailers.join("\n"));
+    }
+    let sign = match req.sign {
+        Some(sign) => sign,
+        None if req.dry_run => false,
+        None => engine.signs_by_default()?,
     };
 
-    if req.record && report.status != Status::DryRun {
-        let synced = match &report.status {
-            Status::Pushed { commit } => commit,
-            _ => &report.base,
-        };
+    let ctx = Context {
+        req,
+        branch: &dest,
+        base_branch: &base_branch,
+        path,
+        message,
+        sign,
+        existed,
+    };
+    let tracking = req.state.filter(|_| req.mode != Mode::Add);
+    let (report, local) = match tracking {
+        Some(state) => {
+            // On an existing review branch, compare with what this folder pushed there last.
+            let base = match req.branch {
+                Some(review) if existed => state.branch_files(review),
+                _ => None,
+            };
+            let base = base.unwrap_or_else(|| state.files());
+            tracked(engine, &ctx, state, &base, up, ui)?
+        }
+        None => untracked(engine, &ctx, up, ui)?,
+    };
+    if report.status == Status::DryRun {
+        return Ok(report);
+    }
+
+    let synced = match &report.status {
+        Status::Pushed { commit } => commit.clone(),
+        _ => report.base.clone(),
+    };
+    let new_state = match (req.branch, tracking) {
+        // A review push: remember what went to that branch, leave the target's sync alone.
+        (Some(review), Some(state)) => {
+            let mut st = state.clone();
+            st.record_branch(review, &synced, &local);
+            Some(st)
+        }
+        (None, _) if req.record => {
+            Some(State::new(&synced, &local, Vec::new()).keeping_branches(req.state))
+        }
+        _ => None,
+    };
+    if let Some(st) = new_state {
         let config = Config {
             remote: target.remote.clone(),
-            branch: branch.clone(),
+            branch: base_branch.clone(),
             path: path.to_string(),
         };
-        if let Err(e) = state::save(req.dir, &config, &State::new(synced, &local, Vec::new())) {
+        if let Err(e) = state::save(req.dir, &config, &st) {
             ui.warn(&format!(
                 "the push worked, but soru couldn't record it in .soru/: {}",
                 e.message
@@ -157,14 +229,38 @@ pub fn run<E: Engine>(engine: &mut E, req: &Request<'_>, ui: &mut dyn Ui) -> Res
     Ok(report)
 }
 
+/// Fetch the branch the push goes to. With `start_from` (a `--branch` push), a missing
+/// branch starts from that branch's tip. Returns whether the destination already existed.
+fn fetch_dest<E: Engine>(
+    engine: &mut E,
+    dest: &str,
+    start_from: Option<&str>,
+) -> Result<(Fetched, bool)> {
+    match start_from {
+        None => Ok((engine.fetch_tip(dest)?, true)),
+        Some(base) => match engine.branch_tip(dest)? {
+            Some(fetched) => Ok((fetched, true)),
+            None => Ok((engine.fetch_tip(base)?, false)),
+        },
+    }
+}
+
 struct Context<'a> {
     req: &'a Request<'a>,
+    /// The branch pushed to.
     branch: &'a str,
+    /// The target branch (the same as `branch` without `--branch`).
+    base_branch: &'a str,
     path: &'a str,
+    message: String,
+    sign: bool,
+    /// Whether `branch` existed before this push.
+    existed: bool,
 }
 
 impl Context<'_> {
     fn report(&self, status: Status, up: &Upstream, changes: Vec<Change>) -> Report {
+        let pushed = matches!(status, Status::Pushed { .. });
         Report {
             status,
             remote: self.req.target.remote.clone(),
@@ -178,16 +274,47 @@ impl Context<'_> {
                 .as_ref()
                 .map(|e| e.kind)
                 .filter(|k| *k != Kind::Tree),
+            into: self.req.branch.map(|_| self.base_branch.to_string()),
+            branch_exists: self.existed || pushed,
         }
     }
 
-    fn message(&self) -> String {
-        self.req
-            .message
-            .map_or_else(|| format!("soru: update {}", self.path), String::from)
+    fn commit<E: Engine>(&self, engine: &mut E, parent: &Oid, tree: &Oid) -> Result<Oid> {
+        engine.commit(&CommitSpec {
+            parent,
+            path: self.path,
+            subtree: tree,
+            message: &self.message,
+            author: self.req.author,
+            sign: self.sign,
+        })
+    }
+
+    fn push<E: Engine>(&self, engine: &mut E, commit: &Oid) -> Result<PushOutcome> {
+        engine.push(commit, self.branch, self.req.push_options)
+    }
+
+    /// The destination's tip after a stale push (it may have been created meanwhile).
+    fn refetch<E: Engine>(&self, engine: &mut E) -> Result<Oid> {
+        let start_from = self.req.branch.map(|_| self.base_branch);
+        Ok(fetch_dest(engine, self.branch, start_from)?.0.tip)
     }
 
     fn refused(&self, why: Vec<String>) -> Failure {
+        let protected = why
+            .iter()
+            .any(|w| w.to_ascii_lowercase().contains("protected"));
+        let hint = if protected {
+            format!(
+                "{} is protected: re-run with --pr to push to a soru/ branch and open a pull \
+                 request instead",
+                self.branch
+            )
+        } else {
+            "check that you can push to this branch; a protected branch only accepts changes \
+             through a pull request"
+                .to_string()
+        };
         Failure::new(
             Exit::Rejected,
             format!(
@@ -196,10 +323,7 @@ impl Context<'_> {
             ),
         )
         .with_details(why)
-        .with_hint(
-            "check that you can push to this branch; a protected branch only accepts changes \
-             through a pull request",
-        )
+        .with_hint(hint)
     }
 
     fn gave_up(&self) -> Failure {
@@ -255,12 +379,11 @@ fn untracked<E: Engine>(
         confirm_deletes(&changes, ctx.branch, ctx.path, ui)?;
     }
 
-    let message = ctx.message();
     let start = up.current.clone();
     let mut retries = 0;
     loop {
-        let commit = engine.commit(&up.tip, ctx.path, &tree, &message, req.author)?;
-        match engine.push(&commit, ctx.branch)? {
+        let commit = ctx.commit(engine, &up.tip, &tree)?;
+        match ctx.push(engine, &commit)? {
             PushOutcome::Pushed => {
                 return Ok((ctx.report(Status::Pushed { commit }, &up, changes), local));
             }
@@ -270,7 +393,7 @@ fn untracked<E: Engine>(
                 if retries > MAX_RETRIES {
                     return Err(ctx.gave_up());
                 }
-                let tip = engine.fetch_tip(ctx.branch)?.tip;
+                let tip = ctx.refetch(engine)?;
                 let now = look(engine, tip, ctx.path)?;
                 if now.current != start {
                     let upstream = engine.changes(Some(&up.tip), &now.tip, Some(ctx.path))?;
@@ -309,6 +432,7 @@ fn tracked<E: Engine>(
     engine: &mut E,
     ctx: &Context<'_>,
     state: &State,
+    base: &Files,
     mut up: Upstream,
     ui: &mut dyn Ui,
 ) -> Result<(Report, Files)> {
@@ -328,9 +452,7 @@ fn tracked<E: Engine>(
 
     let local_tree = hash_folder(engine, req.dir, ui)?;
     let local = engine.tree_files(&local_tree)?;
-    let base = state.files();
     let overlay = req.mode == Mode::Overlay;
-    let message = ctx.message();
     let mut retries = 0;
     loop {
         let upstream = match &up.tree {
@@ -347,7 +469,7 @@ fn tracked<E: Engine>(
             .ignored(req.dir, &all.into_iter().collect::<Vec<_>>())?
             .into_iter()
             .collect();
-        let decision = sync::decide(&local, &base, &upstream, overlay, &|p| ignored.contains(p));
+        let decision = sync::decide(&local, base, &upstream, overlay, &|p| ignored.contains(p));
         if !decision.conflicts.is_empty() {
             return Err(conflict_failure(ctx, &decision.conflicts));
         }
@@ -379,8 +501,8 @@ fn tracked<E: Engine>(
             ))
             .with_hint("keep at least one file in the folder"));
         }
-        let commit = engine.commit(&up.tip, ctx.path, &tree, &message, req.author)?;
-        match engine.push(&commit, ctx.branch)? {
+        let commit = ctx.commit(engine, &up.tip, &tree)?;
+        match ctx.push(engine, &commit)? {
             PushOutcome::Pushed => {
                 return Ok((
                     with_pull(ctx.report(Status::Pushed { commit }, &up, changes)),
@@ -393,7 +515,7 @@ fn tracked<E: Engine>(
                 if retries > MAX_RETRIES {
                     return Err(ctx.gave_up());
                 }
-                let tip = engine.fetch_tip(ctx.branch)?.tip;
+                let tip = ctx.refetch(engine)?;
                 ui.info(&format!(
                     "{} moved ({} -> {}), checking your changes against it",
                     ctx.branch,
@@ -522,26 +644,28 @@ mod tests {
         fn fetch_tip(&mut self, branch: &str) -> Result<Fetched> {
             self.inner.fetch_tip(branch)
         }
+        fn branch_tip(&mut self, branch: &str) -> Result<Option<Fetched>> {
+            self.inner.branch_tip(branch)
+        }
+        fn identity(&mut self) -> Result<String> {
+            self.inner.identity()
+        }
+        fn signs_by_default(&mut self) -> Result<bool> {
+            self.inner.signs_by_default()
+        }
         fn entry(&mut self, treeish: &Oid, path: &str) -> Result<Option<Entry>> {
             self.inner.entry(treeish, path)
         }
         fn write_dir(&mut self, dir: &Path, seed: Option<&Oid>) -> Result<DirTree> {
             self.inner.write_dir(dir, seed)
         }
-        fn commit(
-            &mut self,
-            parent: &Oid,
-            path: &str,
-            subtree: &Oid,
-            message: &str,
-            author: Option<&str>,
-        ) -> Result<Oid> {
-            self.inner.commit(parent, path, subtree, message, author)
+        fn commit(&mut self, spec: &CommitSpec<'_>) -> Result<Oid> {
+            self.inner.commit(spec)
         }
-        fn push(&mut self, commit: &Oid, branch: &str) -> Result<PushOutcome> {
+        fn push(&mut self, commit: &Oid, branch: &str, options: &[String]) -> Result<PushOutcome> {
             self.pushes += 1;
             (self.hook)(branch);
-            self.inner.push(commit, branch)
+            self.inner.push(commit, branch, options)
         }
         fn changes(
             &mut self,
@@ -593,6 +717,11 @@ mod tests {
             yes: false,
             state: None,
             record: true,
+            branch: None,
+            push_options: &[],
+            sign: None,
+            signoff: false,
+            co_authors: &[],
         }
     }
 

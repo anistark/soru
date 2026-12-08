@@ -55,6 +55,15 @@ pub struct FileEntry {
     pub oid: String,
 }
 
+/// What the folder last pushed to a review branch (`--branch`, `--pr`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Side {
+    /// The commit soru pushed to that branch.
+    pub base: String,
+    #[serde(default)]
+    pub files: BTreeMap<String, FileEntry>,
+}
+
 /// What the folder held at its last sync with upstream.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
@@ -67,6 +76,30 @@ pub struct State {
     /// Path (relative to the folder) to mode and object id.
     #[serde(default)]
     pub files: BTreeMap<String, FileEntry>,
+    /// Review branches this folder has pushed to, and what it pushed there last. Separate from
+    /// `base` and `files`, which track the target branch.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub branches: BTreeMap<String, Side>,
+}
+
+fn entries(files: &Files) -> BTreeMap<String, FileEntry> {
+    files
+        .iter()
+        .map(|(path, e)| {
+            let entry = FileEntry {
+                mode: e.mode.clone(),
+                oid: e.oid.to_string(),
+            };
+            (path.clone(), entry)
+        })
+        .collect()
+}
+
+fn files_of(entries: &BTreeMap<String, FileEntry>) -> Files {
+    entries
+        .iter()
+        .map(|(path, f)| (path.clone(), Entry::from_mode(&f.mode, Oid::new(&f.oid))))
+        .collect()
 }
 
 impl State {
@@ -75,25 +108,36 @@ impl State {
             version: VERSION,
             base: base.to_string(),
             conflicts,
-            files: files
-                .iter()
-                .map(|(path, e)| {
-                    let entry = FileEntry {
-                        mode: e.mode.clone(),
-                        oid: e.oid.to_string(),
-                    };
-                    (path.clone(), entry)
-                })
-                .collect(),
+            files: entries(files),
+            branches: BTreeMap::new(),
         }
+    }
+
+    /// Keep the review-branch records of `previous` (a new sync with the target branch
+    /// doesn't change what was pushed for review).
+    pub fn keeping_branches(mut self, previous: Option<&State>) -> Self {
+        if let Some(previous) = previous {
+            self.branches = previous.branches.clone();
+        }
+        self
     }
 
     /// The files as engine entries.
     pub fn files(&self) -> Files {
-        self.files
-            .iter()
-            .map(|(path, f)| (path.clone(), Entry::from_mode(&f.mode, Oid::new(&f.oid))))
-            .collect()
+        files_of(&self.files)
+    }
+
+    /// What the folder last pushed to review branch `branch`.
+    pub fn branch_files(&self, branch: &str) -> Option<Files> {
+        self.branches.get(branch).map(|side| files_of(&side.files))
+    }
+
+    pub fn record_branch(&mut self, branch: &str, base: &Oid, files: &Files) {
+        let side = Side {
+            base: base.to_string(),
+            files: entries(files),
+        };
+        self.branches.insert(branch.to_string(), side);
     }
 }
 
@@ -205,7 +249,8 @@ mod tests {
             Entry::from_mode("100644", Oid::new("aa")),
         );
         files.insert("run.sh".into(), Entry::from_mode("100755", Oid::new("bb")));
-        let state = State::new(&Oid::new("c0ffee"), &files, vec!["run.sh".into()]);
+        let mut state = State::new(&Oid::new("c0ffee"), &files, vec!["run.sh".into()]);
+        state.record_branch("soru/data/reports", &Oid::new("beef"), &files);
         save(tmp.path(), &config(), &state).unwrap();
 
         assert_eq!(load_config(tmp.path()).unwrap(), Some(config()));
@@ -213,6 +258,11 @@ mod tests {
         assert_eq!(loaded, state);
         assert_eq!(loaded.files(), files);
         assert_eq!(loaded.files()["run.sh"].kind, Kind::Blob);
+        assert_eq!(
+            loaded.branch_files("soru/data/reports"),
+            Some(files.clone())
+        );
+        assert_eq!(loaded.branch_files("other"), None);
         assert_eq!(
             fs::read_to_string(tmp.join(".soru/.gitignore")).unwrap(),
             "*\n"

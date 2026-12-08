@@ -1,5 +1,6 @@
 mod engine;
 mod exit;
+mod forge;
 mod output;
 mod plan;
 mod pull;
@@ -71,6 +72,35 @@ struct PushArgs {
     /// Don't ask before deleting files upstream (replace mode)
     #[arg(short, long)]
     yes: bool,
+
+    /// Push to this branch instead, starting it from the target branch when it doesn't exist
+    #[arg(long, value_name = "NAME")]
+    branch: Option<String>,
+
+    /// Push to a branch (--branch, or soru/<path>) and open a pull request into the target
+    /// branch, using gh, glab or tea
+    #[arg(long)]
+    pr: bool,
+
+    /// Sign the commit [default: follow git's commit.gpgsign]
+    #[arg(long, overrides_with = "no_sign")]
+    sign: bool,
+
+    /// Don't sign the commit, even if commit.gpgsign is set
+    #[arg(long)]
+    no_sign: bool,
+
+    /// Add a Signed-off-by trailer for you
+    #[arg(long)]
+    signoff: bool,
+
+    /// Add a Co-authored-by trailer (repeatable)
+    #[arg(long, value_name = "NAME <EMAIL>")]
+    co_author: Vec<String>,
+
+    /// Pass a push option to the server (repeatable), like git push -o
+    #[arg(short = 'o', long, value_name = "OPTION")]
+    push_option: Vec<String>,
 }
 
 #[derive(Args)]
@@ -181,10 +211,14 @@ fn push(args: &PushArgs) -> Result<()> {
         return Err(Failure::usage(format!("{} isn't a folder", dir.display())));
     }
     let author = args.author.as_deref().map(str::trim);
-    if let Some(author) = author {
-        if !is_name_and_email(author) {
+    for (flag, who) in author
+        .map(|a| ("--author", a))
+        .into_iter()
+        .chain(args.co_author.iter().map(|c| ("--co-author", c.trim())))
+    {
+        if !is_name_and_email(who) {
             return Err(Failure::usage(format!(
-                "--author `{author}` should look like \"Name <email>\""
+                "{flag} `{who}` should look like \"Name <email>\""
             )));
         }
     }
@@ -199,8 +233,29 @@ fn push(args: &PushArgs) -> Result<()> {
             dir.display()
         ));
     }
+    let repo = if args.pr {
+        Some(forge::detect(&target.remote).ok_or_else(|| {
+            Failure::usage(format!(
+                "--pr works with GitHub, GitLab and Forgejo/Gitea, and soru can't tell which \
+                 {} is",
+                target.remote
+            ))
+            .with_hint("set SORU_FORGE=github, gitlab or forgejo for a self-hosted instance")
+        })?)
+    } else {
+        None
+    };
+    let review = args
+        .branch
+        .clone()
+        .or_else(|| args.pr.then(|| forge::review_branch(&target.path)));
     git_cli::check_version()?;
     let mut engine = GitCli::new(&target.remote)?;
+    let co_authors: Vec<String> = args
+        .co_author
+        .iter()
+        .map(|c| c.trim().to_string())
+        .collect();
     let request = push::Request {
         dir: &dir,
         target: &target,
@@ -211,10 +266,119 @@ fn push(args: &PushArgs) -> Result<()> {
         yes: args.yes,
         state: state.as_ref(),
         record: elsewhere.is_none(),
+        branch: review.as_deref(),
+        push_options: &args.push_option,
+        sign: match (args.sign, args.no_sign) {
+            (true, _) => Some(true),
+            (_, true) => Some(false),
+            _ => None,
+        },
+        signoff: args.signoff,
+        co_authors: &co_authors,
     };
-    let report = push::run(&mut engine, &request, &mut Terminal)?;
+    let report = push::run(&mut engine, &request, &mut Terminal).map_err(with_pr_command)?;
     print!("{}", output::render(&report));
+    if let Some(repo) = repo {
+        open_pr(&repo, args, &report)?;
+    }
     Ok(())
+}
+
+/// After a `--pr` push: open the pull request, or say there's already one.
+fn open_pr(repo: &forge::Repo, args: &PushArgs, report: &push::Report) -> Result<()> {
+    let noun = repo.forge.noun();
+    let base = report.into.as_deref().unwrap_or(&report.branch);
+    if report.status == push::Status::DryRun {
+        println!("  would open a {noun} from {} into {base}", report.branch);
+        return Ok(());
+    }
+    if !report.branch_exists {
+        println!("  no {noun}: {base} already has everything");
+        return Ok(());
+    }
+    let default_title = format!("soru: update {}", report.path);
+    let title = args
+        .message
+        .as_deref()
+        .and_then(|m| m.lines().next())
+        .unwrap_or(&default_title);
+    let mut body: Vec<String> = report
+        .changes
+        .iter()
+        .take(30)
+        .map(|c| {
+            format!(
+                "- `{}` {}",
+                plan::join(&report.path, &c.path),
+                c.kind.letter()
+            )
+        })
+        .collect();
+    if report.changes.len() > 30 {
+        body.push(format!("- … and {} more", report.changes.len() - 30));
+    }
+    let body = if body.is_empty() {
+        format!("Updates `{}`.", report.path)
+    } else {
+        format!("Updates `{}`:\n\n{}", report.path, body.join("\n"))
+    };
+    let pr = forge::PullRequest {
+        head: &report.branch,
+        base,
+        title,
+        body: &body,
+    };
+    match forge::open(repo, &pr) {
+        Ok(forge::Opened::Created(url)) => {
+            println!(
+                "  opened a {noun}: {}",
+                url.as_deref().unwrap_or("(no link given)")
+            );
+            Ok(())
+        }
+        Ok(forge::Opened::AlreadyOpen(url)) => {
+            println!(
+                "  a {noun} is already open: {}",
+                url.as_deref().unwrap_or("(no link given)")
+            );
+            Ok(())
+        }
+        Err(mut failure) => {
+            failure.message = format!(
+                "pushed to {}, but couldn't open the {noun}: {}",
+                report.branch, failure.message
+            );
+            if let Some(link) = repo.compare_link(base, &report.branch) {
+                let hint = failure.hint.take().unwrap_or_default();
+                failure.hint = Some(format!("{hint}; or open it yourself: {link}"));
+            }
+            Err(failure)
+        }
+    }
+}
+
+/// A protected-branch refusal: name the exact command to re-run with `--pr`.
+fn with_pr_command(mut failure: Failure) -> Failure {
+    let protected = failure.exit == Exit::Rejected
+        && failure.hint.as_deref().is_some_and(|h| h.contains("--pr"));
+    if protected {
+        let args: Vec<String> = std::iter::once("soru".to_string())
+            .chain(std::env::args().skip(1))
+            .map(|a| {
+                if a.contains(|c: char| c.is_whitespace() || "\"'$`".contains(c)) {
+                    format!("'{}'", a.replace('\'', "'\\''"))
+                } else {
+                    a
+                }
+            })
+            .collect();
+        failure.hint = Some(format!(
+            "the branch is protected; re-run with --pr to push to a soru/ branch and open a \
+             pull request: {} --pr",
+            args.join(" ")
+        ));
+    }
+    failure
 }
 
 fn pull(args: &PullArgs) -> Result<()> {

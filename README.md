@@ -65,6 +65,12 @@ After the first push or pull, a folder remembers its target, so inside it a bare
 | `-m, --message <msg>` | Commit message (default `soru: update <path>`) |
 | `--author "Name <email>"` | Commit author (default: your git identity) |
 | `-y, --yes` | Don't ask before deleting more than 10 files upstream |
+| `--branch <name>` | Push to this branch instead, starting it from the target branch if it doesn't exist |
+| `--pr` | Push to a branch (`--branch`, or `soru/<path>`) and open a pull request |
+| `--sign`, `--no-sign` | Sign the commit, or don't (default: follow git's `commit.gpgsign`) |
+| `--signoff` | Add a `Signed-off-by:` trailer |
+| `--co-author "Name <email>"` | Add a `Co-authored-by:` trailer (repeatable) |
+| `-o, --push-option <opt>` | Pass a push option to the server, like `git push -o` (repeatable) |
 
 Examples:
 
@@ -111,6 +117,21 @@ soru push                                # sends your changes, keeps everyone el
 - **`.soruignore`** (same syntax as `.gitignore`) lists files that stay local: never pushed, never overwritten by a pull.
 - A folder soru hasn't pushed or pulled yet behaves as described above under replace, overlay and add. Pushing a tracked folder to a different target works like that too, and leaves its tracking alone.
 
+## Review flows
+
+For branches you can't push to directly, or changes that should be reviewed:
+
+```sh
+soru push --pr ./reports anistark/soru:data/reports
+```
+
+This pushes to a `soru/data/reports` branch (started from the target branch) and opens a pull request into the target branch. Running it again updates the same branch and the same pull request. Pass `--branch <name>` to pick the branch yourself, with or without `--pr`.
+
+- Pull requests are opened with the host's own CLI: [`gh`](https://cli.github.com) for GitHub, [`glab`](https://gitlab.com/gitlab-org/cli) for GitLab, [`tea`](https://gitea.com/gitea/tea) for Gitea and Forgejo (Codeberg). It must be installed and logged in. soru itself only talks git.
+- For a self-hosted instance whose name doesn't say what it runs, set `SORU_FORGE=github`, `gitlab` or `forgejo`.
+- If the host refuses a push because the branch is protected, soru says so and prints the same command with `--pr` added.
+- In a tracked folder, a review push compares with what's on that branch. A reviewer's fixup there is kept, never overwritten. The folder's sync with the target branch doesn't change until the change lands there.
+
 ## Target syntax
 
 ```
@@ -135,7 +156,7 @@ soru never overwrites a change it hasn't seen. For a tracked folder that's decid
 | Code | Meaning |
 |---|---|
 | 0 | Pushed, or nothing to push |
-| 1 | Error (network, git missing, refused deletion, anything unexpected) |
+| 1 | Error (network, git missing, refused deletion, a pull request that couldn't be opened, anything unexpected) |
 | 2 | Usage error (bad arguments or target) |
 | 3 | Conflict: changed on both sides, or exists in `add` mode, or a pull left files to resolve |
 | 4 | The host refused (auth, permissions, protected branch, server hook) |
@@ -148,7 +169,7 @@ A Git commit is a tree of trees addressed by hash. To replace one folder you onl
 
 - Needs `git` on the machine
 - No Git LFS (soru refuses folders with LFS files), and submodules inside the pushed folder aren't kept
-- The branch must already exist and accept direct pushes; protected branches need a pull request
+- The target branch must already exist (use `--pr` or `--branch` for protected ones)
 - Downloads every tree of the tip commit, though no file contents
 - Built and tested on Linux and macOS; Windows isn't supported yet
 

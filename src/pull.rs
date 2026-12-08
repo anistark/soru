@@ -106,7 +106,8 @@ pub fn run<E: Engine>(engine: &mut E, req: &Request<'_>, ui: &mut dyn Ui) -> Res
             }
         }
     }
-    state::save(req.dir, &config, &State::new(&tip, &files, conflicts))?;
+    let new_state = State::new(&tip, &files, conflicts).keeping_branches(req.state);
+    state::save(req.dir, &config, &new_state)?;
     Ok(report)
 }
 

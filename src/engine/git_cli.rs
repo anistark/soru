@@ -20,8 +20,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
-    Change, ChangeKind, DirTree, EMPTY_TREE, Engine, Entry, Fetched, Files, Kind, Oid, PushOutcome,
-    Update,
+    Change, ChangeKind, CommitSpec, DirTree, EMPTY_TREE, Engine, Entry, Fetched, Files, Kind, Oid,
+    PushOutcome, Update,
 };
 use crate::exit::{Exit, Failure, Result};
 
@@ -359,6 +359,16 @@ impl Engine for GitCli {
     }
 
     fn fetch_tip(&mut self, branch: &str) -> Result<Fetched> {
+        self.branch_tip(branch)?.ok_or_else(|| {
+            Failure::error(format!(
+                "branch `{branch}` doesn't exist on {}",
+                self.remote
+            ))
+            .with_hint("check the name, or leave out @<branch> to use the default branch")
+        })
+    }
+
+    fn branch_tip(&mut self, branch: &str) -> Result<Option<Fetched>> {
         let refname = format!("refs/heads/{branch}");
         let valid = self
             .output(
@@ -387,11 +397,7 @@ impl Engine for GitCli {
         let stderr = String::from_utf8_lossy(&out.stderr);
         if !out.status.success() {
             if stderr.contains("couldn't find remote ref") {
-                return Err(Failure::error(format!(
-                    "branch `{branch}` doesn't exist on {}",
-                    self.remote
-                ))
-                .with_hint("check the name, or leave out @<branch> to use the default branch"));
+                return Ok(None);
             }
             return Err(remote_failure(
                 &self.remote,
@@ -404,10 +410,10 @@ impl Engine for GitCli {
             &["rev-parse", "--verify", &format!("{tracking}^{{commit}}")],
             "read the fetched tip",
         )?;
-        Ok(Fetched {
+        Ok(Some(Fetched {
             tip: Oid::new(String::from_utf8_lossy(&tip).trim()),
             filtered,
-        })
+        }))
     }
 
     fn entry(&mut self, treeish: &Oid, path: &str) -> Result<Option<Entry>> {
@@ -474,20 +480,20 @@ impl Engine for GitCli {
         })
     }
 
-    fn commit(
-        &mut self,
-        parent: &Oid,
-        path: &str,
-        subtree: &Oid,
-        message: &str,
-        author: Option<&str>,
-    ) -> Result<Oid> {
+    fn commit(&mut self, spec: &CommitSpec<'_>) -> Result<Oid> {
         let committer = self.ident("GIT_COMMITTER_IDENT")?;
-        let author = match author {
+        let author = match spec.author {
             Some(who) => format!("{who} {}", ident_time(&committer)),
             None => self.ident("GIT_AUTHOR_IDENT")?,
         };
-        let stream = fast_import_stream(&author, &committer, message, parent, subtree, path);
+        let stream = fast_import_stream(
+            &author,
+            &committer,
+            spec.message,
+            spec.parent,
+            spec.subtree,
+            spec.path,
+        );
         let mut cmd = self.cmd(&["fast-import", "--quiet", "--force"]);
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -510,23 +516,71 @@ impl Engine for GitCli {
             &["rev-parse", "--verify", "refs/soru/new^{commit}"],
             "read the new commit",
         )?;
-        Ok(Oid::new(String::from_utf8_lossy(&commit).trim()))
+        let commit = Oid::new(String::from_utf8_lossy(&commit).trim());
+        if !spec.sign {
+            return Ok(commit);
+        }
+        // fast-import can't sign, so rebuild the same tree as a signed commit.
+        let tree = self.git(
+            &["rev-parse", "--verify", &format!("{commit}^{{tree}}")],
+            "read the new tree",
+        )?;
+        let tree = String::from_utf8_lossy(&tree).trim().to_string();
+        let mut cmd = self.cmd(&[
+            "commit-tree",
+            "-S",
+            &tree,
+            "-p",
+            spec.parent.as_str(),
+            "-F",
+            "-",
+        ]);
+        for (role, ident) in [("AUTHOR", &author), ("COMMITTER", &committer)] {
+            let (name, email, date) = split_ident(ident);
+            cmd.env(format!("GIT_{role}_NAME"), name)
+                .env(format!("GIT_{role}_EMAIL"), email)
+                .env(format!("GIT_{role}_DATE"), date);
+        }
+        let out = self.run_with_input(cmd, spec.message.as_bytes(), "sign the commit")?;
+        if !out.status.success() {
+            return Err(Failure::error("git couldn't sign the commit")
+                .with_details(stderr_lines(&out.stderr))
+                .with_hint(
+                    "check your signing setup (user.signingkey, gpg.format, gpg or ssh-agent), \
+                     or pass --no-sign",
+                ));
+        }
+        Ok(Oid::new(String::from_utf8_lossy(&out.stdout).trim()))
     }
 
-    fn push(&mut self, commit: &Oid, branch: &str) -> Result<PushOutcome> {
-        let refspec = format!("{commit}:refs/heads/{branch}");
+    fn identity(&mut self) -> Result<String> {
+        let ident = self.ident("GIT_COMMITTER_IDENT")?;
+        let (name, email, _) = split_ident(&ident);
+        Ok(format!("{name} <{email}>"))
+    }
+
+    fn signs_by_default(&mut self) -> Result<bool> {
         let out = self.output(
-            self.cmd(&[
-                "-c",
-                "push.negotiate=false",
-                "push",
-                "--porcelain",
-                "--no-verify",
-                "origin",
-                &refspec,
-            ]),
-            "push",
+            self.cmd(&["config", "--type=bool", "--get", "commit.gpgsign"]),
+            "read commit.gpgsign",
         )?;
+        Ok(out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "true")
+    }
+
+    fn push(&mut self, commit: &Oid, branch: &str, options: &[String]) -> Result<PushOutcome> {
+        let refspec = format!("{commit}:refs/heads/{branch}");
+        let mut args = vec![
+            "-c",
+            "push.negotiate=false",
+            "push",
+            "--porcelain",
+            "--no-verify",
+        ];
+        for option in options {
+            args.extend(["-o", option.as_str()]);
+        }
+        args.extend(["origin", refspec.as_str()]);
+        let out = self.output(self.cmd(&args), "push")?;
         let stdout = String::from_utf8_lossy(&out.stdout);
         match parse_push_porcelain(&stdout) {
             Some(PorcelainStatus::Ok) if out.status.success() => Ok(PushOutcome::Pushed),
@@ -819,6 +873,20 @@ fn parse_push_porcelain(stdout: &str) -> Option<PorcelainStatus> {
     })
 }
 
+/// `Name <email> <seconds> <tz>` → name, email and `<seconds> <tz>`.
+fn split_ident(ident: &str) -> (String, String, String) {
+    let date = ident_time(ident);
+    let who = ident.strip_suffix(&date).unwrap_or(ident).trim();
+    match who.rsplit_once('<') {
+        Some((name, email)) => (
+            name.trim().to_string(),
+            email.trim_end_matches('>').trim().to_string(),
+            date,
+        ),
+        None => (who.to_string(), String::new(), date),
+    }
+}
+
 /// The `<seconds> <tz>` at the end of a git identity line.
 fn ident_time(ident: &str) -> String {
     let fields: Vec<&str> = ident.rsplitn(3, ' ').collect();
@@ -932,6 +1000,18 @@ mod tests {
         assert!(is_refusal("git@github.com: Permission denied (publickey)."));
         assert!(is_refusal("remote: Repository not found."));
         assert!(!is_refusal("Could not resolve host: github.com"));
+    }
+
+    #[test]
+    fn identity_parts() {
+        assert_eq!(
+            split_ident("Ada Lovelace <ada@example.com> 1765000000 +0530"),
+            (
+                "Ada Lovelace".to_string(),
+                "ada@example.com".to_string(),
+                "1765000000 +0530".to_string()
+            )
+        );
     }
 
     #[test]

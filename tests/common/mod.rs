@@ -266,6 +266,28 @@ impl Mirror {
         )
     }
 
+    /// The tip's parent on `branch`.
+    pub fn parent(&self, branch: &str) -> String {
+        let rev = self.fetch(branch);
+        self.git(&["rev-parse", &format!("{rev}^")])
+            .trim()
+            .to_string()
+    }
+
+    /// The tip commit object on `branch`, as text (headers and message).
+    pub fn raw_commit(&self, branch: &str) -> String {
+        let rev = self.fetch(branch);
+        self.git(&["cat-file", "commit", &rev])
+    }
+
+    /// Whether `branch` exists on the remote.
+    pub fn has_branch(&self, branch: &str) -> bool {
+        !self
+            .git(&["ls-remote", "origin", &format!("refs/heads/{branch}")])
+            .trim()
+            .is_empty()
+    }
+
     pub fn message(&self, branch: &str) -> String {
         let rev = self.fetch(branch);
         self.git(&["log", "-1", "--format=%B", &rev])

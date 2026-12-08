@@ -134,6 +134,21 @@ pub struct DirTree {
     pub skipped: Vec<String>,
 }
 
+/// What [`Engine::commit`] builds.
+#[derive(Clone, Copy, Debug)]
+pub struct CommitSpec<'a> {
+    /// The commit to build on.
+    pub parent: &'a Oid,
+    /// Where `subtree` goes in the parent's tree.
+    pub path: &'a str,
+    pub subtree: &'a Oid,
+    pub message: &'a str,
+    /// `Name <email>`; `None` uses the user's git identity.
+    pub author: Option<&'a str>,
+    /// Sign the commit with the user's git signing setup.
+    pub sign: bool,
+}
+
 /// How a push ended, when the host answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PushOutcome {
@@ -151,6 +166,9 @@ pub trait Engine {
     /// Fetch the tip of `branch`: the commit and its trees, never file contents.
     fn fetch_tip(&mut self, branch: &str) -> Result<Fetched>;
 
+    /// Like [`Engine::fetch_tip`], but `None` when the branch doesn't exist.
+    fn branch_tip(&mut self, branch: &str) -> Result<Option<Fetched>>;
+
     /// The entry at `path` in `treeish`, or `None` if nothing is there. A failed lookup is an
     /// error, never `None`.
     fn entry(&mut self, treeish: &Oid, path: &str) -> Result<Option<Entry>>;
@@ -159,19 +177,18 @@ pub trait Engine {
     /// that tree and never delete (overlay); without, the tree is exactly the folder.
     fn write_dir(&mut self, dir: &Path, seed: Option<&Oid>) -> Result<DirTree>;
 
-    /// A commit on top of `parent` whose tree is `parent`'s with `subtree` at `path`.
-    /// `author` is `Name <email>`; `None` uses the user's Git identity.
-    fn commit(
-        &mut self,
-        parent: &Oid,
-        path: &str,
-        subtree: &Oid,
-        message: &str,
-        author: Option<&str>,
-    ) -> Result<Oid>;
+    /// A commit on top of `spec.parent` whose tree is the parent's with `spec.subtree` at
+    /// `spec.path`.
+    fn commit(&mut self, spec: &CommitSpec<'_>) -> Result<Oid>;
 
-    /// Push `commit` to `branch`, fast-forward only. Never forces.
-    fn push(&mut self, commit: &Oid, branch: &str) -> Result<PushOutcome>;
+    /// The committer, as `Name <email>`.
+    fn identity(&mut self) -> Result<String>;
+
+    /// Whether the user's git config asks for signed commits (`commit.gpgsign`).
+    fn signs_by_default(&mut self) -> Result<bool>;
+
+    /// Push `commit` to `branch`, fast-forward only, with these push options. Never forces.
+    fn push(&mut self, commit: &Oid, branch: &str, options: &[String]) -> Result<PushOutcome>;
 
     /// Files that differ from `from` (`None`: the empty tree) to `to`, limited to `path` if
     /// given. Compares object ids only, so it never downloads file contents.

@@ -4,6 +4,17 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+- `--pr` pushes to a `soru/<path>` branch and opens a pull request (GitHub, GitLab, Gitea/Forgejo) through `gh`, `glab` or `tea`. Re-running updates the same branch and pull request.
+- `--branch <name>` pushes to another branch, starting it from the target branch when it doesn't exist yet. In a tracked folder, a reviewer's changes on that branch are kept.
+- Commits are signed when git's `commit.gpgsign` says so (GPG or SSH), and `--sign` / `--no-sign` override it.
+- `--signoff` and `--co-author "Name <email>"` add `Signed-off-by:` and `Co-authored-by:` trailers.
+- `-o, --push-option` passes push options to the server.
+- `SORU_FORGE` tells soru what a self-hosted host runs.
+
+### Changed
+- When the host refuses a push to a protected branch, soru says so and prints the same command with `--pr`.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added
