@@ -1,0 +1,21 @@
+[package]
+name = "soru"
+version = "0.0.0" # becomes 0.1.0 for the first crates.io release
+edition = "2024"
+rust-version = "1.85"
+description = "Push a folder into any Git repo at an exact path, without cloning it"
+authors = ["Kumar Anirudha"]
+license = "MIT"
+repository = "https://github.com/anistark/soru"
+homepage = "https://github.com/anistark/soru"
+readme = "README.md"
+keywords = ["git", "cli", "push", "monorepo", "no-clone"]
+categories = ["command-line-utilities", "development-tools"]
+exclude = ["plan/", ".github/", "AGENTS.md", "CLAUDE.md", "justfile"]
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+
+[profile.release]
+lto = true
+strip = true

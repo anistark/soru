@@ -1,0 +1,333 @@
+//! Push targets: `<remote>[@<branch>]:<path>`.
+//!
+//! Rules:
+//! - `<path>` is everything after the last `:`; relative, no empty/`.`/`..` segments, not the root.
+//! - The branch separator is the first `@` whose prefix (minus any `scheme://`) contains a `/`,
+//!   which skips `git@` / `user@` in URLs and allows `/` in branch names.
+//! - `owner/repo` (no scheme, user or host) expands to `https://github.com/owner/repo.git`.
+//! - The remote must name a repository (contain a `/`).
+
+use std::fmt;
+use std::str::FromStr;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    /// Git URL (or local path) of the repository to push to.
+    pub remote: String,
+    /// Branch to push to. `None` means the remote's default branch.
+    pub branch: Option<String>,
+    /// Folder inside the repository, `/`-separated, never empty.
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TargetError {
+    MissingPath,
+    MissingRemote,
+    NotARepository(String),
+    BadBranch(String),
+    BadPath(String),
+}
+
+impl fmt::Display for TargetError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingPath => {
+                write!(f, "missing `:<path>`; expected <remote>[@<branch>]:<path>")
+            }
+            Self::MissingRemote => write!(f, "missing remote; expected <remote>[@<branch>]:<path>"),
+            Self::NotARepository(remote) => write!(
+                f,
+                "`{remote}` doesn't name a repository; did you forget the `:<path>` at the end?"
+            ),
+            Self::BadBranch(why) => write!(f, "bad branch: {why}"),
+            Self::BadPath(why) => write!(f, "bad path: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for TargetError {}
+
+impl FromStr for Target {
+    type Err = TargetError;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        parse(input)
+    }
+}
+
+impl fmt::Display for Target {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.branch {
+            Some(branch) => write!(f, "{}@{}:{}", self.remote, branch, self.path),
+            None => write!(f, "{}:{}", self.remote, self.path),
+        }
+    }
+}
+
+pub fn parse(input: &str) -> Result<Target, TargetError> {
+    let input = input.trim();
+    let (head, raw_path) = input.rsplit_once(':').ok_or(TargetError::MissingPath)?;
+    if raw_path.trim().is_empty() {
+        return Err(TargetError::MissingPath);
+    }
+    let path = normalize_path(raw_path)?;
+
+    let (remote, branch) = split_branch(head);
+    if remote.is_empty() {
+        return Err(TargetError::MissingRemote);
+    }
+    if !strip_scheme(remote).contains('/') {
+        return Err(TargetError::NotARepository(remote.to_string()));
+    }
+    if let Some(branch) = &branch {
+        validate_branch(branch)?;
+    }
+
+    Ok(Target {
+        remote: expand_shorthand(remote),
+        branch,
+        path,
+    })
+}
+
+fn strip_scheme(s: &str) -> &str {
+    s.split_once("://").map_or(s, |(_, rest)| rest)
+}
+
+fn split_branch(head: &str) -> (&str, Option<String>) {
+    for (i, _) in head.match_indices('@') {
+        if strip_scheme(&head[..i]).contains('/') {
+            return (&head[..i], Some(head[i + 1..].to_string()));
+        }
+    }
+    (head, None)
+}
+
+fn expand_shorthand(remote: &str) -> String {
+    let is_name = |s: &str| {
+        s.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    match remote.split_once('/') {
+        Some((owner, repo)) if is_name(owner) && is_name(repo) => {
+            let repo = repo.strip_suffix(".git").unwrap_or(repo);
+            format!("https://github.com/{owner}/{repo}.git")
+        }
+        _ => remote.to_string(),
+    }
+}
+
+fn validate_branch(branch: &str) -> Result<(), TargetError> {
+    let why = if branch.is_empty() {
+        "it is empty"
+    } else if branch.starts_with('-') {
+        "it can't start with `-`"
+    } else if branch.contains("..") {
+        "it can't contain `..`"
+    } else if branch.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        "it can't contain spaces"
+    } else {
+        return Ok(());
+    };
+    Err(TargetError::BadBranch(format!("`{branch}`: {why}")))
+}
+
+fn normalize_path(raw: &str) -> Result<String, TargetError> {
+    let path = raw.trim().trim_matches('/');
+    if path.is_empty() {
+        return Err(TargetError::BadPath(
+            "the repository root can't be a target; name a folder".into(),
+        ));
+    }
+    if path.contains('\\') {
+        return Err(TargetError::BadPath(format!("`{raw}`: use `/`, not `\\`")));
+    }
+    for segment in path.split('/') {
+        let why = match segment {
+            "" => "it has an empty segment (`//`)",
+            "." | ".." => "it can't contain `.` or `..`",
+            ".git" => "Git can't store a `.git` folder",
+            _ => continue,
+        };
+        return Err(TargetError::BadPath(format!("`{raw}`: {why}")));
+    }
+    Ok(path.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ok(input: &str) -> (String, Option<String>, String) {
+        let t = parse(input).unwrap_or_else(|e| panic!("{input}: {e}"));
+        (t.remote, t.branch, t.path)
+    }
+
+    fn some(s: &str) -> Option<String> {
+        Some(s.to_string())
+    }
+
+    #[test]
+    fn github_shorthand() {
+        assert_eq!(
+            ok("anistark/soru:docs"),
+            (
+                "https://github.com/anistark/soru.git".into(),
+                None,
+                "docs".into()
+            )
+        );
+        assert_eq!(
+            ok("anistark/soru@main:docs/api"),
+            (
+                "https://github.com/anistark/soru.git".into(),
+                some("main"),
+                "docs/api".into()
+            )
+        );
+        assert_eq!(
+            ok("anistark/soru.git:x").0,
+            "https://github.com/anistark/soru.git"
+        );
+    }
+
+    #[test]
+    fn scp_style_with_branch_containing_slash() {
+        assert_eq!(
+            ok("git@github.com:anistark/soru.git@release/1.x:site"),
+            (
+                "git@github.com:anistark/soru.git".into(),
+                some("release/1.x"),
+                "site".into()
+            )
+        );
+    }
+
+    #[test]
+    fn scp_style_without_branch() {
+        assert_eq!(
+            ok("git@github.com:anistark/soru.git:site"),
+            (
+                "git@github.com:anistark/soru.git".into(),
+                None,
+                "site".into()
+            )
+        );
+    }
+
+    #[test]
+    fn https_url() {
+        assert_eq!(
+            ok("https://gitlab.com/group/proj@dev:data/reports"),
+            (
+                "https://gitlab.com/group/proj".into(),
+                some("dev"),
+                "data/reports".into()
+            )
+        );
+    }
+
+    #[test]
+    fn https_url_with_user() {
+        assert_eq!(
+            ok("https://ani@example.com/team/repo.git:out"),
+            (
+                "https://ani@example.com/team/repo.git".into(),
+                None,
+                "out".into()
+            )
+        );
+        assert_eq!(
+            ok("https://ani@example.com/team/repo.git@main:out").1,
+            some("main")
+        );
+    }
+
+    #[test]
+    fn ssh_url_with_port() {
+        assert_eq!(
+            ok("ssh://git@host:2222/team/repo.git:out"),
+            (
+                "ssh://git@host:2222/team/repo.git".into(),
+                None,
+                "out".into()
+            )
+        );
+    }
+
+    #[test]
+    fn file_url_and_local_paths() {
+        assert_eq!(
+            ok("file:///srv/git/repo.git@main:a/b"),
+            (
+                "file:///srv/git/repo.git".into(),
+                some("main"),
+                "a/b".into()
+            )
+        );
+        assert_eq!(ok("../repo.git:a").0, "../repo.git");
+        assert_eq!(ok("/srv/git/repo.git:a").0, "/srv/git/repo.git");
+    }
+
+    #[test]
+    fn path_is_normalised() {
+        assert_eq!(ok("o/r:/docs/").2, "docs");
+        assert_eq!(ok("o/r: a/b ").2, "a/b");
+    }
+
+    #[test]
+    fn missing_path_is_reported_not_misread() {
+        assert_eq!(parse("anistark/soru"), Err(TargetError::MissingPath));
+        assert_eq!(parse("anistark/soru:"), Err(TargetError::MissingPath));
+        assert!(matches!(
+            parse("git@github.com:anistark/soru"),
+            Err(TargetError::NotARepository(_))
+        ));
+        assert!(matches!(
+            parse("https://github.com/anistark/soru"),
+            Err(TargetError::NotARepository(_))
+        ));
+    }
+
+    #[test]
+    fn bad_paths() {
+        for bad in [
+            "o/r:/",
+            "o/r:a//b",
+            "o/r:a/../b",
+            "o/r:./a",
+            "o/r:a\\b",
+            "o/r:.git/x",
+        ] {
+            assert!(
+                matches!(parse(bad), Err(TargetError::BadPath(_))),
+                "{bad} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn bad_branches() {
+        for bad in ["o/r@:a", "o/r@-x:a", "o/r@a..b:a", "o/r@a b:a"] {
+            assert!(
+                matches!(parse(bad), Err(TargetError::BadBranch(_))),
+                "{bad} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn missing_remote() {
+        assert_eq!(parse(":docs"), Err(TargetError::MissingRemote));
+    }
+
+    #[test]
+    fn display_round_trips() {
+        for input in ["https://x.org/a/b@main:c/d", "git@x.org:a/b.git:c"] {
+            let t = parse(input).unwrap();
+            assert_eq!(parse(&t.to_string()).unwrap(), t);
+        }
+    }
+}
