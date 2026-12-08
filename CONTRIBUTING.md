@@ -43,6 +43,14 @@ SORU_TEST_REMOTE=git@github.com:you/throwaway.git cargo test real_host -- --igno
 - Error messages say what went wrong and what to do next.
 - Keep dependencies few; explain any new one in the pull request.
 
+## Labels
+
+- **Type:** `bug`, `enhancement`, `documentation`, `performance`, `security`, `breaking change`, `accessibility`, `question`, `dependencies`
+- **Area:** `area: cli`, `area: push`, `area: engine`, `area: automation`, `area: ci`, `area: tests`
+- **Where it happens:** `host: github`, `host: gitlab`, `host: codeberg`, `host: self-hosted`, `platform: windows`
+- **Status:** `needs triage` (new issues start here), `needs info`, `needs decision`, `blocked`
+- **Want to help?** Look for `good first issue` and `help wanted`.
+
 ## Supported Rust versions
 
 soru builds on Rust 1.85 and newer (CI checks it). Raising the minimum is done in a minor release and noted in the changelog.

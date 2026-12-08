@@ -5,9 +5,9 @@ set positional-arguments
 default:
     @just --list
 
-# Build the binary
+# Build the release binary into target/release/soru
 build:
-    cargo build
+    cargo build --release
 
 # Run soru from source, exactly like the installed command: `just soru --help`, `just soru push …`
 [no-exit-message]
