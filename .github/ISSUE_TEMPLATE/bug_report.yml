@@ -1,0 +1,38 @@
+name: Bug report
+description: soru did something wrong or unexpected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command you ran, what you expected, and what happened instead. Paste soru's output.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: The smallest set of steps that shows it. Leave out private URLs and tokens.
+    validations:
+      required: true
+  - type: input
+    id: soru
+    attributes:
+      label: soru version
+      description: Output of `soru --version`
+    validations:
+      required: true
+  - type: input
+    id: git
+    attributes:
+      label: git version
+      description: Output of `git --version`
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Git host and OS
+      placeholder: GitHub, macOS 15
