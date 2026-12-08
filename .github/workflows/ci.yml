@@ -19,3 +19,20 @@ jobs:
           components: rustfmt, clippy
       - uses: extractions/setup-just@v2
       - run: just check
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85
+      - run: cargo build --locked
+      - run: cargo test --locked --no-run
+
+  windows:
+    # Build only: the tests use a Unix git setup. Windows support is a v0.5 item.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --locked
+      - run: cargo test --locked --no-run
