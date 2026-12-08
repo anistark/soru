@@ -52,6 +52,7 @@ src/target.rs            target parser
 tests/cli.rs             end-to-end tests of the binary against local bare remotes
 tests/common/mod.rs      test helpers (hermetic git, bare remotes, mirrors); also the unit tests' `testutil`
 justfile                 dev commands (`just --list`)
+assets/logo/             logo files (generated; don't edit the SVGs by hand)
 .github/workflows/ci.yml just check on Ubuntu and macOS, MSRV 1.85 build, Windows build
 ```
 

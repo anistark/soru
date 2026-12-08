@@ -1,4 +1,9 @@
-# soru
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/soru-wordmark-dark.svg">
+    <img src="assets/logo/soru-wordmark-light.svg" alt="soru" height="120">
+  </picture>
+</h1>
 
 [![Crates.io](https://img.shields.io/crates/v/soru.svg)](https://crates.io/crates/soru)
 [![Downloads](https://img.shields.io/crates/d/soru.svg)](https://crates.io/crates/soru)
