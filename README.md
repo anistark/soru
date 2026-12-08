@@ -1,5 +1,7 @@
 # soru
 
+[![Crates.io](https://img.shields.io/crates/v/soru.svg)](https://crates.io/crates/soru)
+[![Downloads](https://img.shields.io/crates/d/soru.svg)](https://crates.io/crates/soru)
 [![CI](https://github.com/anistark/soru/actions/workflows/ci.yml/badge.svg)](https://github.com/anistark/soru/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![MSRV](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org)
@@ -23,11 +25,19 @@ On the Linux kernel repository (97k files), soru gets ready to push in about 3 s
 
 ## Install
 
+**From crates.io (recommended):**
+
+```sh
+cargo install soru
+```
+
+**From GitHub,** for the latest unreleased changes on `main`:
+
 ```sh
 cargo install --git https://github.com/anistark/soru
 ```
 
-soru needs git 2.34 or newer on your `PATH`. It uses your git credentials (SSH keys, credential helpers) to talk to the host.
+Either way you need Rust 1.85 or newer. soru needs git 2.34 or newer on your `PATH`. It uses your git credentials (SSH keys, credential helpers) to talk to the host.
 
 ## Usage
 
