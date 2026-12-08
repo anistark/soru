@@ -1,0 +1,586 @@
+//! End-to-end tests of the `soru` binary against local bare remotes over `file://`.
+
+mod common;
+
+use std::path::Path;
+use std::process::Command;
+
+use common::{BareRemote, Mirror, TempDir, env, git, noise, seed, write};
+
+struct Run {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+impl Run {
+    fn ok(&self) -> &Self {
+        assert_eq!(
+            self.code, 0,
+            "stdout:\n{}\nstderr:\n{}",
+            self.stdout, self.stderr
+        );
+        self
+    }
+}
+
+fn soru_with(args: &[&str], extra: &[(&str, &str)], removed: &[&str]) -> Run {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_soru"));
+    cmd.args(args);
+    env(&mut cmd, true);
+    for (key, value) in extra {
+        cmd.env(key, value);
+    }
+    for key in removed {
+        cmd.env_remove(key);
+    }
+    let out = cmd.output().expect("run soru");
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+fn soru(args: &[&str]) -> Run {
+    soru_with(args, &[], &[])
+}
+
+fn p(path: &Path) -> &str {
+    path.to_str().unwrap()
+}
+
+/// The layout the spike tests used: a target folder with siblings at every level.
+fn spike_remote() -> (BareRemote, Mirror) {
+    let remote = BareRemote::new();
+    let big = noise(300_000, 7);
+    seed(
+        &remote.url,
+        "main",
+        &[
+            ("README.md", b"hi\n"),
+            ("data/INDEX.md", b"data index\n"),
+            ("docs/big.bin", &big),
+            ("src/main.rs", b"fn main() {}\n"),
+            ("data/reports/old.txt", b"old\n"),
+            ("data/reports/keep.txt", b"keep\n"),
+            ("data/notes.txt", b"sibling\n"),
+        ],
+        true,
+    );
+    let mirror = Mirror::new(&remote.url, true);
+    (remote, mirror)
+}
+
+/// Object ids in a scratch repository kept with `SORU_SCRATCH_DIR`.
+fn scratch_objects(scratch: &Path) -> String {
+    let out = Command::new("git")
+        .args([
+            "--git-dir",
+            p(&scratch.join("repo.git")),
+            "cat-file",
+            "--batch-all-objects",
+            "--batch-check=%(objectname)",
+        ])
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn has(files: &[String], path: &str) -> bool {
+    files.iter().any(|f| f == path)
+}
+
+#[test]
+fn replace_no_op_and_overlay_never_download_unrelated_files() {
+    let (remote, mirror) = spike_remote();
+    let tmp = TempDir::new("cli");
+    let reports = tmp.join("reports");
+    write(&reports.join("new.txt"), "new\n");
+    write(&reports.join("keep.txt"), "keep\n");
+    write(&reports.join("sub/deep.txt"), "deep\n");
+    write(&reports.join(".gitignore"), "ignored.log\n");
+    write(&reports.join("ignored.log"), "noise\n");
+    write(&reports.join("run.sh"), "#!/bin/sh\necho hi\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let script = reports.join("run.sh");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let target = format!("{}@main:data/reports", remote.url);
+    let scratch = tmp.join("scratch");
+
+    // replace
+    let run = soru_with(
+        &["push", p(&reports), &target],
+        &[("SORU_SCRATCH_DIR", p(&scratch))],
+        &[],
+    );
+    run.ok();
+    assert!(run.stdout.contains("soru: pushed "), "{}", run.stdout);
+    assert!(run.stdout.contains("4 added, 1 deleted"), "{}", run.stdout);
+    let files = mirror.files("main");
+    for want in [
+        "data/reports/new.txt",
+        "data/reports/sub/deep.txt",
+        "data/reports/run.sh",
+        "src/main.rs",
+        "docs/big.bin",
+        "data/notes.txt",
+        "data/INDEX.md",
+    ] {
+        assert!(has(&files, want), "missing {want}: {files:?}");
+    }
+    assert!(!has(&files, "data/reports/old.txt"));
+    assert!(!has(&files, "data/reports/ignored.log"));
+    assert_eq!(mirror.message("main"), "soru: update data/reports");
+    #[cfg(unix)]
+    assert_eq!(mirror.entry("main", "data/reports/run.sh"), "100755 blob");
+
+    let objects = scratch_objects(&scratch);
+    for unrelated in [
+        "docs/big.bin",
+        "README.md",
+        "data/INDEX.md",
+        "data/notes.txt",
+    ] {
+        let blob = remote.blob("main", unrelated);
+        assert!(!objects.contains(&blob), "downloaded {unrelated}");
+    }
+
+    // nothing to push
+    let run = soru(&["push", p(&reports), &target]);
+    run.ok();
+    assert!(run.stdout.contains("nothing to push"), "{}", run.stdout);
+
+    // overlay: adds without deleting, and doesn't download the files it keeps
+    let extra = tmp.join("extra");
+    write(&extra.join("more.txt"), "more\n");
+    let run = soru_with(
+        &["push", "--mode", "overlay", p(&extra), &target],
+        &[("SORU_SCRATCH_DIR", p(&scratch))],
+        &[],
+    );
+    run.ok();
+    let files = mirror.files("main");
+    assert!(has(&files, "data/reports/more.txt"));
+    assert!(has(&files, "data/reports/new.txt"));
+    let kept = remote.blob("main", "data/reports/new.txt");
+    assert!(
+        !scratch_objects(&scratch).contains(&kept),
+        "overlay downloaded new.txt"
+    );
+
+    assert_eq!(mirror.merges("main"), 0);
+}
+
+#[test]
+fn creates_a_deep_new_path() {
+    let (remote, mirror) = spike_remote();
+    let tmp = TempDir::new("deep");
+    write(&tmp.join("x/more.txt"), "more\n");
+    soru(&[
+        "push",
+        p(&tmp.join("x")),
+        &format!("{}@main:a/b/c/d/e/new", remote.url),
+    ])
+    .ok();
+    assert_eq!(mirror.show("main", "a/b/c/d/e/new/more.txt"), "more\n");
+    assert!(has(&mirror.files("main"), "data/reports/old.txt"));
+}
+
+#[test]
+fn spaces_and_unicode_in_paths() {
+    let (remote, mirror) = spike_remote();
+    let tmp = TempDir::new("unicode");
+    let dir = tmp.join("my folder");
+    write(&dir.join("naïve file.txt"), "ü\n");
+    soru(&[
+        "push",
+        p(&dir),
+        &format!("{}@main:docs/my reports/ü", remote.url),
+    ])
+    .ok();
+    assert_eq!(
+        mirror.show("main", "docs/my reports/ü/naïve file.txt"),
+        "ü\n"
+    );
+}
+
+#[test]
+fn a_folder_replaces_a_file_at_the_target() {
+    let remote = BareRemote::new();
+    seed(
+        &remote.url,
+        "main",
+        &[("data/thing", b"a file\n"), ("data/other", b"o\n")],
+        true,
+    );
+    let mirror = Mirror::new(&remote.url, true);
+    let tmp = TempDir::new("swap");
+    write(&tmp.join("thing/inside.txt"), "in\n");
+    let run = soru(&[
+        "push",
+        p(&tmp.join("thing")),
+        &format!("{}@main:data/thing", remote.url),
+    ]);
+    run.ok();
+    assert!(
+        run.stdout.contains("replaces the file at data/thing"),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(mirror.entry("main", "data/thing"), "040000 tree");
+    assert_eq!(mirror.show("main", "data/other"), "o\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn keeps_symlinks() {
+    let (remote, mirror) = spike_remote();
+    let tmp = TempDir::new("symlink");
+    let dir = tmp.join("out");
+    write(&dir.join("target.txt"), "t\n");
+    std::os::unix::fs::symlink("target.txt", dir.join("link")).unwrap();
+    soru(&["push", p(&dir), &format!("{}@main:out", remote.url)]).ok();
+    assert_eq!(mirror.entry("main", "out/link"), "120000 blob");
+    assert_eq!(mirror.show("main", "out/link"), "target.txt");
+}
+
+#[test]
+fn pushes_a_large_file() {
+    let (remote, mirror) = spike_remote();
+    let tmp = TempDir::new("large");
+    let big = noise(5_000_000, 42);
+    write(&tmp.join("out/big.bin"), &big);
+    soru(&[
+        "push",
+        p(&tmp.join("out")),
+        &format!("{}@main:out", remote.url),
+    ])
+    .ok();
+    assert!(has(&mirror.files("main"), "out/big.bin"));
+    let pushed = remote.blob("main", "out/big.bin");
+    let local = git(tmp.path(), &["hash-object", "out/big.bin"], true);
+    assert_eq!(pushed, local.trim());
+}
+
+#[test]
+fn branch_names_with_a_slash() {
+    let remote = BareRemote::new();
+    seed(
+        &remote.url,
+        "release/1.x",
+        &[("site/index.html", b"old\n")],
+        true,
+    );
+    let mirror = Mirror::new(&remote.url, true);
+    let tmp = TempDir::new("slash");
+    write(&tmp.join("site/index.html"), "new\n");
+    soru(&[
+        "push",
+        p(&tmp.join("site")),
+        &format!("{}@release/1.x:site", remote.url),
+    ])
+    .ok();
+    assert_eq!(mirror.show("release/1.x", "site/index.html"), "new\n");
+}
+
+#[test]
+fn uses_the_default_branch_when_none_is_given() {
+    let remote = BareRemote::new();
+    seed(&remote.url, "trunk", &[("a.txt", b"a\n")], true);
+    remote.set_head("trunk");
+    let mirror = Mirror::new(&remote.url, true);
+    let tmp = TempDir::new("default");
+    write(&tmp.join("out/x.txt"), "x\n");
+    let run = soru(&["push", p(&tmp.join("out")), &format!("{}:out", remote.url)]);
+    run.ok();
+    assert!(run.stderr.contains("fetching trunk"), "{}", run.stderr);
+    assert_eq!(mirror.show("trunk", "out/x.txt"), "x\n");
+}
+
+#[test]
+fn falls_back_when_the_server_refuses_filters() {
+    let remote = BareRemote::with_filter(false);
+    seed(&remote.url, "main", &[("a.txt", b"a\n")], true);
+    let mirror = Mirror::new(&remote.url, true);
+    let tmp = TempDir::new("nofilter");
+    write(&tmp.join("out/x.txt"), "x\n");
+    let run = soru(&[
+        "push",
+        p(&tmp.join("out")),
+        &format!("{}@main:out", remote.url),
+    ]);
+    run.ok();
+    assert!(
+        run.stderr.contains("doesn't support filtered fetches"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(mirror.show("main", "out/x.txt"), "x\n");
+}
+
+#[test]
+fn add_mode_creates_but_never_overwrites() {
+    let (remote, mirror) = spike_remote();
+    let tmp = TempDir::new("add");
+    write(&tmp.join("out/x.txt"), "x\n");
+    soru(&[
+        "push",
+        "--mode",
+        "add",
+        p(&tmp.join("out")),
+        &format!("{}@main:fresh", remote.url),
+    ])
+    .ok();
+    assert_eq!(mirror.show("main", "fresh/x.txt"), "x\n");
+
+    let before = mirror.tip("main");
+    let run = soru(&[
+        "push",
+        "--mode",
+        "add",
+        p(&tmp.join("out")),
+        &format!("{}@main:data/reports", remote.url),
+    ]);
+    assert_eq!(run.code, 3, "{}", run.stderr);
+    assert!(run.stderr.contains("already exists"), "{}", run.stderr);
+    assert_eq!(mirror.tip("main"), before);
+}
+
+#[test]
+fn dry_run_lists_changes_and_pushes_nothing() {
+    let (remote, mirror) = spike_remote();
+    let before = mirror.tip("main");
+    let tmp = TempDir::new("dry");
+    write(&tmp.join("r/new.txt"), "new\n");
+    write(&tmp.join("r/keep.txt"), "changed\n");
+    let run = soru(&[
+        "push",
+        "--dry-run",
+        p(&tmp.join("r")),
+        &format!("{}@main:data/reports", remote.url),
+    ]);
+    run.ok();
+    for line in [
+        "A  data/reports/new.txt",
+        "M  data/reports/keep.txt",
+        "D  data/reports/old.txt",
+        "1 added, 1 modified, 1 deleted",
+    ] {
+        assert!(
+            run.stdout.contains(line),
+            "missing `{line}`:\n{}",
+            run.stdout
+        );
+    }
+    assert_eq!(mirror.tip("main"), before);
+}
+
+#[test]
+fn author_and_message() {
+    let (remote, mirror) = spike_remote();
+    let tmp = TempDir::new("author");
+    write(&tmp.join("out/x.txt"), "x\n");
+    soru(&[
+        "push",
+        "--author",
+        "Ada Lovelace <ada@example.com>",
+        "-m",
+        "publish the report",
+        p(&tmp.join("out")),
+        &format!("{}@main:out", remote.url),
+    ])
+    .ok();
+    let (author, committer) = mirror.people("main");
+    assert_eq!(author, "Ada Lovelace <ada@example.com>");
+    assert_eq!(committer, "soru <soru@example.com>");
+    assert_eq!(mirror.message("main"), "publish the report");
+
+    let run = soru(&["push", "--author", "ada", p(&tmp.join("out")), "o/r:out"]);
+    assert_eq!(run.code, 2, "{}", run.stderr);
+}
+
+#[test]
+fn leaves_out_nested_repositories() {
+    let (remote, mirror) = spike_remote();
+    let tmp = TempDir::new("nested");
+    let dir = tmp.join("out");
+    write(&dir.join("top.txt"), "top\n");
+    write(&dir.join("vendor/lib/code.txt"), "code\n");
+    git(&dir.join("vendor/lib"), &["init", "-q"], true);
+    let run = soru(&["push", p(&dir), &format!("{}@main:out", remote.url)]);
+    run.ok();
+    assert!(run.stderr.contains("left out vendor/lib"), "{}", run.stderr);
+    let files = mirror.files("main");
+    assert!(has(&files, "out/top.txt"));
+    assert!(
+        !files.iter().any(|f| f.starts_with("out/vendor")),
+        "{files:?}"
+    );
+}
+
+#[test]
+fn refuses_git_lfs_files() {
+    let (remote, mirror) = spike_remote();
+    let before = mirror.tip("main");
+    let tmp = TempDir::new("lfs");
+    write(
+        &tmp.join("out/.gitattributes"),
+        "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+    );
+    write(&tmp.join("out/model.bin"), "weights\n");
+    let run = soru(&[
+        "push",
+        p(&tmp.join("out")),
+        &format!("{}@main:out", remote.url),
+    ]);
+    assert_eq!(run.code, 1, "{}", run.stderr);
+    assert!(run.stderr.contains("Git LFS"), "{}", run.stderr);
+    assert!(run.stderr.contains("model.bin"), "{}", run.stderr);
+    assert_eq!(mirror.tip("main"), before);
+}
+
+#[test]
+fn asks_before_deleting_many_files() {
+    let remote = BareRemote::new();
+    let names: Vec<String> = (0..12).map(|i| format!("out/f{i}.txt")).collect();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"x\n"[..])).collect();
+    seed(&remote.url, "main", &files, true);
+    let mirror = Mirror::new(&remote.url, true);
+    let tmp = TempDir::new("confirm");
+    write(&tmp.join("out/only.txt"), "one\n");
+    let target = format!("{}@main:out", remote.url);
+
+    let run = soru(&["push", p(&tmp.join("out")), &target]);
+    assert_eq!(run.code, 1, "{}", run.stderr);
+    assert!(
+        run.stderr.contains("refusing to delete 12 files"),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stderr.contains("pass -y"), "{}", run.stderr);
+
+    soru(&["push", "-y", p(&tmp.join("out")), &target]).ok();
+    assert_eq!(mirror.files("main"), ["out/only.txt"]);
+}
+
+#[test]
+fn errors_and_exit_codes() {
+    let (remote, _mirror) = spike_remote();
+    let tmp = TempDir::new("errors");
+    write(&tmp.join("ignored/.gitignore"), "*\n");
+    write(&tmp.join("ignored/noise.log"), "noise\n");
+    write(&tmp.join("out/x.txt"), "x\n");
+
+    let run = soru(&[
+        "push",
+        p(&tmp.join("ignored")),
+        &format!("{}@main:out", remote.url),
+    ]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stderr.contains("has no files to push"),
+        "{}",
+        run.stderr
+    );
+
+    let run = soru(&[
+        "push",
+        p(&tmp.join("missing")),
+        &format!("{}@main:out", remote.url),
+    ]);
+    assert_eq!(run.code, 2);
+    assert!(run.stderr.contains("isn't a folder"), "{}", run.stderr);
+
+    let run = soru(&["push", p(&tmp.join("out")), "git@github.com:o/r"]);
+    assert_eq!(run.code, 2);
+    assert!(run.stderr.contains("did you forget"), "{}", run.stderr);
+
+    let run = soru(&[
+        "push",
+        p(&tmp.join("out")),
+        &format!("{}@nope:out", remote.url),
+    ]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stderr.contains("branch `nope` doesn't exist"),
+        "{}",
+        run.stderr
+    );
+
+    let run = soru(&[
+        "push",
+        p(&tmp.join("out")),
+        &format!("{}@bad~name:out", remote.url),
+    ]);
+    assert_eq!(run.code, 2, "{}", run.stderr);
+
+    assert_eq!(soru(&["--help"]).code, 0);
+    assert_eq!(soru(&["--version"]).code, 0);
+}
+
+#[test]
+fn missing_identity_has_a_fix_hint() {
+    let (remote, _mirror) = spike_remote();
+    let tmp = TempDir::new("ident");
+    write(&tmp.join("out/x.txt"), "x\n");
+    let run = soru_with(
+        &[
+            "push",
+            p(&tmp.join("out")),
+            &format!("{}@main:out", remote.url),
+        ],
+        &[
+            ("GIT_CONFIG_COUNT", "1"),
+            ("GIT_CONFIG_KEY_0", "user.useConfigOnly"),
+            ("GIT_CONFIG_VALUE_0", "true"),
+        ],
+        &[
+            "GIT_AUTHOR_NAME",
+            "GIT_AUTHOR_EMAIL",
+            "GIT_COMMITTER_NAME",
+            "GIT_COMMITTER_EMAIL",
+            "EMAIL",
+        ],
+    );
+    assert_eq!(run.code, 1, "{}", run.stderr);
+    assert!(
+        run.stderr.contains("git config --global user.name"),
+        "{}",
+        run.stderr
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_host_refusal_exits_4() {
+    use std::os::unix::fs::PermissionsExt;
+    let (remote, mirror) = spike_remote();
+    let before = mirror.tip("main");
+    let hook = remote.dir.join("hooks/pre-receive");
+    write(
+        &hook,
+        "#!/bin/sh\necho 'main is frozen for the release' >&2\nexit 1\n",
+    );
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let tmp = TempDir::new("hook");
+    write(&tmp.join("out/x.txt"), "x\n");
+    let run = soru(&[
+        "push",
+        p(&tmp.join("out")),
+        &format!("{}@main:out", remote.url),
+    ]);
+    assert_eq!(run.code, 4, "{}", run.stderr);
+    assert!(run.stderr.contains("refused the push"), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("main is frozen for the release"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(mirror.tip("main"), before);
+}

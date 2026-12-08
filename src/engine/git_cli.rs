@@ -1,0 +1,789 @@
+//! The [`Engine`] built on the system `git` binary.
+//!
+//! Every run works in a throwaway bare repository in the OS temp dir, removed when the engine
+//! is dropped. Hard-won rules for the git calls in here:
+//!
+//! - Tree entries are read with `git ls-tree`, never `<rev>:<path>^{tree}` (not valid syntax),
+//!   and a failed lookup is an error, never "missing".
+//! - Commits are built with `git fast-import` (`M 040000 <tree> <path>`), never `git mktree`,
+//!   which can lazily download the files next to the target path.
+//! - Pushes always run with `-c push.negotiate=false`, which fails against a shallow, blobless
+//!   repository otherwise.
+
+use std::env;
+use std::ffi::OsString;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use super::{
+    Change, ChangeKind, DirTree, EMPTY_TREE, Engine, Entry, Fetched, Kind, Oid, PushOutcome,
+};
+use crate::exit::{Exit, Failure, Result};
+
+/// The oldest git soru is tested with.
+pub const MIN_GIT: (u32, u32) = (2, 34);
+
+/// Keep the scratch repository here instead of a temp dir, and don't delete it (debugging and
+/// tests).
+const SCRATCH_ENV: &str = "SORU_SCRATCH_DIR";
+
+/// Inherited variables that would point git somewhere other than the scratch repository.
+const GIT_LOCATION_VARS: &[&str] = &[
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+    "GIT_CEILING_DIRECTORIES",
+];
+
+/// Check that git is installed and new enough. Returns its version.
+pub fn check_version() -> Result<(u32, u32, u32)> {
+    let out = Command::new("git").arg("--version").output().map_err(|e| {
+        Failure::error(format!("couldn't run git: {e}"))
+            .with_hint("install git (2.34 or newer) and make sure it's on your PATH")
+    })?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let version = parse_version(&text).ok_or_else(|| {
+        Failure::error(format!(
+            "couldn't read the git version from `{}`",
+            text.trim()
+        ))
+    })?;
+    if (version.0, version.1) < MIN_GIT {
+        return Err(Failure::error(format!(
+            "soru needs git {}.{} or newer, found {}.{}.{}",
+            MIN_GIT.0, MIN_GIT.1, version.0, version.1, version.2
+        ))
+        .with_hint("upgrade git"));
+    }
+    Ok(version)
+}
+
+/// Parses `git version 2.47.1` (also `2.39.5 (Apple Git-154)` and `2.45.2.windows.1`).
+fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
+    let rest = text.trim().strip_prefix("git version ")?;
+    let mut parts = rest.split(|c: char| !c.is_ascii_digit());
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+/// The scratch directory; removed on drop unless it was given through `SORU_SCRATCH_DIR`.
+struct Scratch {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+fn unique_temp_dir() -> PathBuf {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    env::temp_dir().join(format!("soru-{}-{nanos}-{n}", std::process::id()))
+}
+
+pub struct GitCli {
+    remote: String,
+    scratch: Scratch,
+    git_dir: PathBuf,
+    index: PathBuf,
+    extra_env: Vec<(OsString, OsString)>,
+}
+
+impl GitCli {
+    /// Create the scratch repository and point its `origin` at `remote`.
+    pub fn new(remote: &str) -> Result<Self> {
+        let scratch = match env::var_os(SCRATCH_ENV) {
+            Some(dir) if !dir.is_empty() => Scratch {
+                path: PathBuf::from(dir),
+                keep: true,
+            },
+            _ => Scratch {
+                path: unique_temp_dir(),
+                keep: false,
+            },
+        };
+        let git_dir = scratch.path.join("repo.git");
+        if git_dir.exists() {
+            fs::remove_dir_all(&git_dir).map_err(|e| {
+                Failure::error(format!("couldn't clear {}: {e}", git_dir.display()))
+            })?;
+        }
+        fs::create_dir_all(&scratch.path).map_err(|e| {
+            Failure::error(format!(
+                "couldn't create a scratch directory at {}: {e}",
+                scratch.path.display()
+            ))
+        })?;
+        let engine = Self {
+            remote: remote.to_string(),
+            index: scratch.path.join("index"),
+            git_dir,
+            scratch,
+            extra_env: Vec::new(),
+        };
+        let mut init = Command::new("git");
+        init.args(["init", "-q", "--bare"]).arg(&engine.git_dir);
+        engine.prepare(&mut init);
+        engine.run(init, "set up a scratch repository")?;
+        engine.git(&["remote", "add", "origin", remote], "set up the remote")?;
+        Ok(engine)
+    }
+
+    /// Extra environment for every git call (tests use it for a hermetic config).
+    #[cfg(test)]
+    pub fn with_env(mut self, key: &str, value: &str) -> Self {
+        self.extra_env.push((key.into(), value.into()));
+        self
+    }
+
+    fn prepare(&self, cmd: &mut Command) {
+        for var in GIT_LOCATION_VARS {
+            cmd.env_remove(var);
+        }
+        cmd.env("GIT_DIR", &self.git_dir)
+            .env("LC_ALL", "C")
+            .env("LANGUAGE", "C")
+            .current_dir(&self.scratch.path)
+            .stdin(Stdio::null());
+        for (key, value) in &self.extra_env {
+            cmd.env(key, value);
+        }
+    }
+
+    /// A git command against the scratch repository.
+    fn cmd(&self, args: &[&str]) -> Command {
+        let mut cmd = Command::new("git");
+        cmd.args(args);
+        self.prepare(&mut cmd);
+        cmd
+    }
+
+    /// A git command that sees `dir` as its work tree, with the scratch index.
+    fn worktree_cmd(&self, dir: &Path, args: &[&str]) -> Command {
+        let mut cmd = Command::new("git");
+        cmd.arg(format!("--work-tree={}", dir.display())).args(args);
+        self.prepare(&mut cmd);
+        cmd.current_dir(dir).env("GIT_INDEX_FILE", &self.index);
+        cmd
+    }
+
+    fn output(&self, mut cmd: Command, what: &str) -> Result<Output> {
+        cmd.output()
+            .map_err(|e| Failure::error(format!("couldn't run git to {what}: {e}")))
+    }
+
+    fn run(&self, cmd: Command, what: &str) -> Result<Vec<u8>> {
+        let out = self.output(cmd, what)?;
+        if out.status.success() {
+            Ok(out.stdout)
+        } else {
+            Err(git_failure(what, &out.stderr))
+        }
+    }
+
+    fn git(&self, args: &[&str], what: &str) -> Result<Vec<u8>> {
+        self.run(self.cmd(args), what)
+    }
+
+    /// Like `git`, but for calls that talk to the remote: auth problems become exit 4.
+    fn git_remote(&self, args: &[&str], what: &str) -> Result<Output> {
+        let out = self.output(self.cmd(args), what)?;
+        if out.status.success() {
+            return Ok(out);
+        }
+        Err(remote_failure(&self.remote, what, &out.stderr))
+    }
+
+    fn ident(&self, var: &str) -> Result<String> {
+        let out = self.output(self.cmd(&["var", var]), "read your git identity")?;
+        if !out.status.success() {
+            return Err(Failure::error("git doesn't know who you are")
+                .with_details(stderr_lines(&out.stderr))
+                .with_hint(
+                    "set it with `git config --global user.name \"Your Name\"` and \
+                     `git config --global user.email you@example.com`",
+                ));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
+    /// Nested Git repositories in the folder, which `git add` would record as submodules (or
+    /// refuse, when they have no commit). Uses git's own view, so ignored folders don't count.
+    fn nested_repos(&self, dir: &Path) -> Result<Vec<String>> {
+        let out = self.run(
+            self.worktree_cmd(dir, &["ls-files", "--others", "--exclude-standard", "-z"]),
+            "list the folder's files",
+        )?;
+        Ok(split_nul(&out)
+            .filter_map(|entry| entry.strip_suffix('/'))
+            .filter(|d| dir.join(d).join(".git").exists())
+            .map(String::from)
+            .collect())
+    }
+
+    /// Refuse folders with Git LFS files: pushing them would upload pointers without content.
+    fn refuse_lfs(&self, dir: &Path) -> Result<()> {
+        let out = self.run(
+            self.worktree_cmd(dir, &["ls-files", "-z"]),
+            "list the folder's files",
+        )?;
+        let paths: Vec<&str> = split_nul(&out).collect();
+        if !paths
+            .iter()
+            .any(|p| p.rsplit('/').next() == Some(".gitattributes"))
+        {
+            return Ok(());
+        }
+        let mut cmd =
+            self.worktree_cmd(dir, &["check-attr", "-z", "--cached", "--stdin", "filter"]);
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| Failure::error(format!("couldn't run git check-attr: {e}")))?;
+        let mut input = Vec::new();
+        for p in &paths {
+            input.extend_from_slice(p.as_bytes());
+            input.push(0);
+        }
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(&input)
+                .map_err(|e| Failure::error(format!("couldn't run git check-attr: {e}")))?;
+        }
+        let out = child
+            .wait_with_output()
+            .map_err(|e| Failure::error(format!("couldn't run git check-attr: {e}")))?;
+        if !out.status.success() {
+            return Err(git_failure("read .gitattributes", &out.stderr));
+        }
+        let fields: Vec<&str> = split_nul(&out.stdout).collect();
+        let lfs: Vec<String> = fields
+            .chunks(3)
+            .filter(|t| t.len() == 3 && t[2] == "lfs")
+            .map(|t| t[0].to_string())
+            .collect();
+        if lfs.is_empty() {
+            return Ok(());
+        }
+        Err(
+            Failure::error("the folder has Git LFS files, which soru can't push yet")
+                .with_details(lfs.into_iter().take(10))
+                .with_hint("push this folder with git and git-lfs for now"),
+        )
+    }
+}
+
+impl Engine for GitCli {
+    fn default_branch(&mut self) -> Result<String> {
+        let out = self.git_remote(
+            &["ls-remote", "--symref", "origin", "HEAD"],
+            "find the default branch",
+        )?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        parse_symref(&text).ok_or_else(|| {
+            Failure::error(format!(
+                "couldn't find the default branch of {}",
+                self.remote
+            ))
+            .with_hint(
+                "the repository may be empty; otherwise name the branch: <remote>@<branch>:<path>",
+            )
+        })
+    }
+
+    fn fetch_tip(&mut self, branch: &str) -> Result<Fetched> {
+        let refname = format!("refs/heads/{branch}");
+        let valid = self
+            .output(
+                self.cmd(&["check-ref-format", &refname]),
+                "check the branch name",
+            )?
+            .status
+            .success();
+        if !valid {
+            return Err(Failure::usage(format!(
+                "`{branch}` isn't a valid branch name"
+            )));
+        }
+        let tracking = format!("refs/remotes/origin/{branch}");
+        let spec = format!("+{refname}:{tracking}");
+        let args = [
+            "fetch",
+            "-q",
+            "--depth=1",
+            "--filter=blob:none",
+            "--no-tags",
+            "origin",
+            &spec,
+        ];
+        let out = self.output(self.cmd(&args), "fetch the branch")?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if !out.status.success() {
+            if stderr.contains("couldn't find remote ref") {
+                return Err(Failure::error(format!(
+                    "branch `{branch}` doesn't exist on {}",
+                    self.remote
+                ))
+                .with_hint("check the name, or leave out @<branch> to use the default branch"));
+            }
+            return Err(remote_failure(
+                &self.remote,
+                "fetch the branch",
+                &out.stderr,
+            ));
+        }
+        let filtered = !stderr.contains("filtering not recognized by server");
+        let tip = self.git(
+            &["rev-parse", "--verify", &format!("{tracking}^{{commit}}")],
+            "read the fetched tip",
+        )?;
+        Ok(Fetched {
+            tip: Oid::new(String::from_utf8_lossy(&tip).trim()),
+            filtered,
+        })
+    }
+
+    fn entry(&mut self, treeish: &Oid, path: &str) -> Result<Option<Entry>> {
+        let out = self.git(
+            &[
+                "--literal-pathspecs",
+                "ls-tree",
+                "-z",
+                treeish.as_str(),
+                "--",
+                path,
+            ],
+            &format!("look up {path}"),
+        )?;
+        for record in split_nul(&out) {
+            let parsed = parse_ls_tree(record).ok_or_else(|| {
+                Failure::error(format!("couldn't read git ls-tree output: `{record}`"))
+            })?;
+            if parsed.1 == path {
+                return Ok(Some(parsed.0));
+            }
+        }
+        Ok(None)
+    }
+
+    fn write_dir(&mut self, dir: &Path, seed: Option<&Oid>) -> Result<DirTree> {
+        let dir = fs::canonicalize(dir)
+            .map_err(|e| Failure::error(format!("couldn't open {}: {e}", dir.display())))?;
+        if self.index.exists() {
+            fs::remove_file(&self.index)
+                .map_err(|e| Failure::error(format!("couldn't reset the scratch index: {e}")))?;
+        }
+        if let Some(seed) = seed {
+            let mut cmd = self.cmd(&["read-tree", seed.as_str()]);
+            cmd.env("GIT_INDEX_FILE", &self.index);
+            self.run(cmd, "read the existing folder")?;
+        }
+        let skipped = self.nested_repos(&dir)?;
+        let removal = if seed.is_some() {
+            "--ignore-removal"
+        } else {
+            "-A"
+        };
+        let excludes: Vec<String> = skipped
+            .iter()
+            .map(|d| format!(":(exclude,literal){d}"))
+            .collect();
+        let mut args = vec!["add", removal, "--", "."];
+        args.extend(excludes.iter().map(String::as_str));
+        self.run(self.worktree_cmd(&dir, &args), "hash the folder")?;
+        self.refuse_lfs(&dir)?;
+        let mut args = vec!["write-tree"];
+        if seed.is_some() {
+            // Seeded entries point at blobs that were never downloaded, on purpose.
+            args.push("--missing-ok");
+        }
+        let mut cmd = self.cmd(&args);
+        cmd.env("GIT_INDEX_FILE", &self.index);
+        let tree = self.run(cmd, "write the folder's tree")?;
+        Ok(DirTree {
+            oid: Oid::new(String::from_utf8_lossy(&tree).trim()),
+            skipped,
+        })
+    }
+
+    fn commit(
+        &mut self,
+        parent: &Oid,
+        path: &str,
+        subtree: &Oid,
+        message: &str,
+        author: Option<&str>,
+    ) -> Result<Oid> {
+        let committer = self.ident("GIT_COMMITTER_IDENT")?;
+        let author = match author {
+            Some(who) => format!("{who} {}", ident_time(&committer)),
+            None => self.ident("GIT_AUTHOR_IDENT")?,
+        };
+        let stream = fast_import_stream(&author, &committer, message, parent, subtree, path);
+        let mut cmd = self.cmd(&["fast-import", "--quiet", "--force"]);
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| Failure::error(format!("couldn't run git fast-import: {e}")))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(stream.as_bytes())
+                .map_err(|e| Failure::error(format!("couldn't write the commit: {e}")))?;
+        }
+        let out = child
+            .wait_with_output()
+            .map_err(|e| Failure::error(format!("couldn't run git fast-import: {e}")))?;
+        if !out.status.success() {
+            return Err(git_failure("build the commit", &out.stderr));
+        }
+        let commit = self.git(
+            &["rev-parse", "--verify", "refs/soru/new^{commit}"],
+            "read the new commit",
+        )?;
+        Ok(Oid::new(String::from_utf8_lossy(&commit).trim()))
+    }
+
+    fn push(&mut self, commit: &Oid, branch: &str) -> Result<PushOutcome> {
+        let refspec = format!("{commit}:refs/heads/{branch}");
+        let out = self.output(
+            self.cmd(&[
+                "-c",
+                "push.negotiate=false",
+                "push",
+                "--porcelain",
+                "--no-verify",
+                "origin",
+                &refspec,
+            ]),
+            "push",
+        )?;
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        match parse_push_porcelain(&stdout) {
+            Some(PorcelainStatus::Ok) if out.status.success() => Ok(PushOutcome::Pushed),
+            Some(PorcelainStatus::Stale) => Ok(PushOutcome::Stale),
+            Some(PorcelainStatus::Refused(reason)) => {
+                let mut why = vec![reason];
+                why.extend(remote_lines(&out.stderr));
+                Ok(PushOutcome::Refused(why))
+            }
+            _ => Err(remote_failure(&self.remote, "push", &out.stderr)),
+        }
+    }
+
+    fn changes(&mut self, from: Option<&Oid>, to: &Oid, path: Option<&str>) -> Result<Vec<Change>> {
+        let from = from.map_or(EMPTY_TREE, Oid::as_str);
+        let mut args = vec![
+            "--literal-pathspecs",
+            "diff-tree",
+            "-r",
+            "-z",
+            "--no-renames",
+            "--name-status",
+            from,
+            to.as_str(),
+        ];
+        if let Some(path) = path {
+            args.extend(["--", path]);
+        }
+        let out = self.git(&args, "compare trees")?;
+        parse_name_status(&out).ok_or_else(|| Failure::error("couldn't read git diff-tree output"))
+    }
+}
+
+fn split_nul(bytes: &[u8]) -> impl Iterator<Item = &str> {
+    bytes
+        .split(|b| *b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|s| std::str::from_utf8(s).unwrap_or_default())
+}
+
+fn stderr_lines(stderr: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// The `remote:` lines a host sends back, without the prefix.
+fn remote_lines(stderr: &[u8]) -> Vec<String> {
+    stderr_lines(stderr)
+        .into_iter()
+        .filter_map(|l| l.strip_prefix("remote:").map(|r| r.trim().to_string()))
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+fn git_failure(what: &str, stderr: &[u8]) -> Failure {
+    Failure::error(format!("git failed to {what}")).with_details(stderr_lines(stderr))
+}
+
+/// A failed call to the remote: refusals (auth, permissions, missing repository) exit 4,
+/// everything else (network, unexpected) exits 1.
+fn remote_failure(remote: &str, what: &str, stderr: &[u8]) -> Failure {
+    let lines = stderr_lines(stderr);
+    if is_refusal(&lines.join("\n")) {
+        Failure::new(
+            Exit::Rejected,
+            format!("{remote} refused to let soru {what}"),
+        )
+        .with_details(lines)
+        .with_hint("check that the repository exists and that your git credentials can push to it")
+    } else {
+        Failure::error(format!("couldn't {what} from {remote}"))
+            .with_details(lines)
+            .with_hint("check the remote URL and your network connection")
+    }
+}
+
+fn is_refusal(stderr: &str) -> bool {
+    let text = stderr.to_ascii_lowercase();
+    [
+        "permission denied",
+        "authentication failed",
+        "could not read username",
+        "could not read password",
+        "access denied",
+        "repository not found",
+        "not authorized",
+        "invalid username or password",
+        "returned error: 401",
+        "returned error: 403",
+        "the requested url returned error: 404",
+        "denied to",
+        "write access",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
+}
+
+/// `ref: refs/heads/main\tHEAD` → `main`.
+fn parse_symref(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let target = line.strip_prefix("ref: ")?.split('\t').next()?;
+        target.strip_prefix("refs/heads/").map(String::from)
+    })
+}
+
+/// `<mode> <type> <oid>\t<path>` → entry and path.
+fn parse_ls_tree(record: &str) -> Option<(Entry, &str)> {
+    let (meta, path) = record.split_once('\t')?;
+    let mut fields = meta.split(' ');
+    let mode = fields.next()?.to_string();
+    let kind = match fields.next()? {
+        "blob" => Kind::Blob,
+        "tree" => Kind::Tree,
+        "commit" => Kind::Commit,
+        _ => return None,
+    };
+    let oid = Oid::new(fields.next()?);
+    Some((Entry { mode, kind, oid }, path))
+}
+
+/// `--name-status -z` output: `<status>\0<path>\0…`.
+fn parse_name_status(bytes: &[u8]) -> Option<Vec<Change>> {
+    let fields: Vec<&str> = split_nul(bytes).collect();
+    fields
+        .chunks(2)
+        .map(|pair| {
+            let [status, path] = pair else { return None };
+            let kind = match status.chars().next()? {
+                'A' => ChangeKind::Added,
+                'D' => ChangeKind::Deleted,
+                'M' | 'T' => ChangeKind::Modified,
+                _ => return None,
+            };
+            Some(Change {
+                kind,
+                path: path.to_string(),
+            })
+        })
+        .collect()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum PorcelainStatus {
+    Ok,
+    Stale,
+    Refused(String),
+}
+
+/// The ref line of `git push --porcelain`: `<flag>\t<from>:<to>\t<summary>`.
+fn parse_push_porcelain(stdout: &str) -> Option<PorcelainStatus> {
+    stdout.lines().find_map(|line| {
+        let mut fields = line.splitn(3, '\t');
+        let flag = fields.next()?;
+        let refs = fields.next()?;
+        let summary = fields.next().unwrap_or("").trim();
+        if !refs.contains(':') {
+            return None;
+        }
+        Some(match flag {
+            "!" if summary.starts_with("[rejected]") => PorcelainStatus::Stale,
+            "!" => PorcelainStatus::Refused(summary.to_string()),
+            _ => PorcelainStatus::Ok,
+        })
+    })
+}
+
+/// The `<seconds> <tz>` at the end of a git identity line.
+fn ident_time(ident: &str) -> String {
+    let fields: Vec<&str> = ident.rsplitn(3, ' ').collect();
+    match fields.as_slice() {
+        [tz, secs, _] => format!("{secs} {tz}"),
+        _ => String::new(),
+    }
+}
+
+/// A path for fast-import, C-quoted so spaces, quotes and non-ASCII survive.
+fn quote_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len() + 2);
+    out.push('"');
+    for c in path.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn fast_import_stream(
+    author: &str,
+    committer: &str,
+    message: &str,
+    parent: &Oid,
+    subtree: &Oid,
+    path: &str,
+) -> String {
+    format!(
+        "commit refs/soru/new\nauthor {author}\ncommitter {committer}\ndata {len}\n{message}\n\
+         from {parent}\nM 040000 {subtree} {path}\n\n",
+        len = message.len(),
+        path = quote_path(path),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions() {
+        assert_eq!(parse_version("git version 2.47.1\n"), Some((2, 47, 1)));
+        assert_eq!(
+            parse_version("git version 2.39.5 (Apple Git-154)"),
+            Some((2, 39, 5))
+        );
+        assert_eq!(
+            parse_version("git version 2.45.2.windows.1"),
+            Some((2, 45, 2))
+        );
+        assert_eq!(parse_version("git version 2.34"), Some((2, 34, 0)));
+        assert_eq!(parse_version("nope"), None);
+    }
+
+    #[test]
+    fn symref() {
+        let text = "ref: refs/heads/trunk\tHEAD\nabc123\tHEAD\n";
+        assert_eq!(parse_symref(text), Some("trunk".into()));
+        assert_eq!(parse_symref("abc123\tHEAD\n"), None);
+    }
+
+    #[test]
+    fn ls_tree_records() {
+        let (entry, path) = parse_ls_tree("040000 tree abc\tdata/my reports").unwrap();
+        assert_eq!(entry.kind, Kind::Tree);
+        assert_eq!(entry.mode, "040000");
+        assert_eq!(path, "data/my reports");
+        assert_eq!(
+            parse_ls_tree("160000 commit def\tsub").unwrap().0.kind,
+            Kind::Commit
+        );
+        assert!(parse_ls_tree("garbage").is_none());
+    }
+
+    #[test]
+    fn name_status() {
+        let out = b"A\0new.txt\0M\0a b.txt\0D\0old.txt\0T\0swap\0";
+        let changes = parse_name_status(out).unwrap();
+        let kinds: Vec<char> = changes.iter().map(|c| c.kind.letter()).collect();
+        assert_eq!(kinds, ['A', 'M', 'D', 'M']);
+        assert_eq!(changes[1].path, "a b.txt");
+        assert_eq!(parse_name_status(b""), Some(vec![]));
+    }
+
+    #[test]
+    fn push_porcelain() {
+        let ok = "To file:///r\n \tabc:refs/heads/main\tdeadbeef..cafebabe\nDone\n";
+        assert_eq!(parse_push_porcelain(ok), Some(PorcelainStatus::Ok));
+        let stale = "To x\n!\tabc:refs/heads/main\t[rejected] (fetch first)\nDone\n";
+        assert_eq!(parse_push_porcelain(stale), Some(PorcelainStatus::Stale));
+        let hook = "To x\n!\tabc:refs/heads/main\t[remote rejected] (pre-receive hook declined)\n";
+        assert_eq!(
+            parse_push_porcelain(hook),
+            Some(PorcelainStatus::Refused(
+                "[remote rejected] (pre-receive hook declined)".into()
+            ))
+        );
+        assert_eq!(parse_push_porcelain("fatal: nope\n"), None);
+    }
+
+    #[test]
+    fn refusals() {
+        assert!(is_refusal(
+            "ERROR: Permission to o/r.git denied to someone."
+        ));
+        assert!(is_refusal("git@github.com: Permission denied (publickey)."));
+        assert!(is_refusal("remote: Repository not found."));
+        assert!(!is_refusal("Could not resolve host: github.com"));
+    }
+
+    #[test]
+    fn identity_time() {
+        assert_eq!(
+            ident_time("Ani Example <ani@example.com> 1765000000 +0530"),
+            "1765000000 +0530"
+        );
+    }
+
+    #[test]
+    fn fast_import_quotes_paths() {
+        let s = fast_import_stream(
+            "A <a@x> 1 +0000",
+            "C <c@x> 1 +0000",
+            "msg",
+            &Oid::new("p"),
+            &Oid::new("t"),
+            "docs/my \"reports\"",
+        );
+        assert!(s.contains("data 3\nmsg\nfrom p\n"));
+        assert!(s.ends_with("M 040000 t \"docs/my \\\"reports\\\"\"\n\n"));
+    }
+}

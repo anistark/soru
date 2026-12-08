@@ -3,7 +3,7 @@
 [![CI](https://github.com/anistark/soru/actions/workflows/ci.yml/badge.svg)](https://github.com/anistark/soru/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![MSRV](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org)
-![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red.svg)
+![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)
 
 **Push a folder into any Git repo at an exact path, without cloning it.**
 
@@ -15,27 +15,63 @@ soru push ./reports anistark/soru@main:data/reports
 
 soru fetches the tip commit's trees (never the files), grafts your folder in at the path you name, and pushes a single commit on top. If someone else changed that path in the meantime, it stops and tells you. If they changed something else, it retries on the new tip. It never force-pushes.
 
-> **Status: pre-alpha.** `soru push` isn't working yet. v0.1, the first release on crates.io, is in progress.
-
 ## Why
 
 You have a folder (generated docs, a report, an agent's output, one package of a monorepo) and you want it at `some/path` in a repo you can push to. Today that means cloning the whole repo, copying the folder in, committing and pushing. For a big repo, or a CI job, or an agent in a throwaway sandbox, that's a lot of downloading for one folder.
 
-## How it works
+On the Linux kernel repository (97k files), soru gets ready to push in about 3 seconds after downloading 3 MB. A `git clone --depth=1` downloads 300 MB and takes minutes.
 
-A Git commit is a tree of trees addressed by hash. To replace one folder you only need the trees on the path to it. Everything else is referenced by hash and never leaves the server.
+## Install
+
+```sh
+cargo install --git https://github.com/anistark/soru
+```
+
+soru needs git 2.34 or newer on your `PATH`. It uses your git credentials (SSH keys, credential helpers) to talk to the host.
 
 ## Usage
 
 ```
-soru push <dir> <target> [-m <message>] [--mode replace|overlay|add] [--dry-run] [-y]
+soru push <dir> <target> [options]
 ```
 
-| Mode | What happens at the target path |
+| Option | What it does |
 |---|---|
-| `replace` (default) | Becomes exactly your folder, deletions included |
-| `overlay` | Your files are added or overwritten; nothing is deleted |
-| `add` | Fails if the path already exists |
+| `--mode replace` | Default. The target path becomes exactly your folder, deletions included |
+| `--mode overlay` | Add and overwrite files, never delete |
+| `--mode add` | Only create the path; fail if it already exists |
+| `--dry-run` | Show what would change, push nothing |
+| `-m, --message <msg>` | Commit message (default `soru: update <path>`) |
+| `--author "Name <email>"` | Commit author (default: your git identity) |
+| `-y, --yes` | Don't ask before deleting more than 10 files upstream |
+
+Examples:
+
+```sh
+# Publish generated docs into a subfolder of another repo
+soru push ./target/doc git@github.com:me/site.git@gh-pages:api
+
+# See what would change first
+soru push --dry-run ./reports anistark/soru:data/reports
+
+# Drop files into a shared folder without removing anyone else's
+soru push --mode overlay ./results https://gitlab.com/team/data@main:runs/2026-12
+
+# From CI or an agent: no prompts, a fixed author
+soru push -y --author "Report Bot <bot@example.com>" -m "weekly report" ./out me/reports:weekly
+```
+
+A push prints what changed and where it went:
+
+```
+soru: pushed 1dcc2abe268f to main:data/reports (on top of ebb101e4c75e)
+  2 added
+  https://github.com/anistark/soru-scratch/tree/main/data/reports
+```
+
+`.gitignore` files inside your folder are honoured. The executable bit and symlinks are kept. Nested git repositories inside the folder are left out with a warning.
+
+In replace mode, soru asks before deleting more than 10 files upstream. Without a terminal (CI, agents) it refuses instead, until you pass `-y`.
 
 ## Target syntax
 
@@ -43,16 +79,44 @@ soru push <dir> <target> [-m <message>] [--mode replace|overlay|add] [--dry-run]
 <remote>[@<branch>]:<path>
 ```
 
-`anistark/soru:docs` · `anistark/soru@main:docs/api` · `git@github.com:o/r.git@release/1.x:site` · `https://gitlab.com/g/p@dev:data` · `ssh://git@host:2222/t/r.git:out`
+`anistark/soru:docs` · `anistark/soru@main:docs/api` · `git@github.com:o/r.git@release/1.x:site` · `https://gitlab.com/g/p@dev:data` · `ssh://git@host:2222/t/r.git:out` · `file:///srv/git/repo.git:out`
 
-`owner/repo` is shorthand for GitHub. Use `./path` or `file://` for local repositories. Without `@<branch>`, soru uses the remote's default branch.
+- Without `@<branch>`, soru uses the remote's default branch.
+- `owner/repo` is shorthand for `https://github.com/owner/repo.git`. Set `SORU_DEFAULT_HOST=gitlab.com` (or any host) to point the shorthand elsewhere.
+- Use `./path` or `file://` for repositories on disk.
 
-## Limitations in v0.1
+## Conflicts
+
+soru never overwrites a change it hasn't seen. The push is fast-forward only, so it lands only if the branch hasn't moved since soru looked. If it has moved:
+
+- **Someone changed another path:** soru rebuilds its commit on the new tip and tries again (up to 3 times).
+- **Someone changed your path:** soru stops with exit code 3, lists their changes and pushes nothing.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Pushed, or nothing to push |
+| 1 | Error (network, git missing, refused deletion, anything unexpected) |
+| 2 | Usage error (bad arguments or target) |
+| 3 | Conflict: the target path changed upstream, or exists in `add` mode |
+| 4 | The host refused (auth, permissions, protected branch, server hook) |
+
+## How it works
+
+A Git commit is a tree of trees addressed by hash. To replace one folder you only need the trees on the path to it. soru fetches the tip commit and its trees into a temporary bare repository (no file contents), hashes your folder with git, grafts it in at the path with `git fast-import`, and pushes the one new commit. Everything else is referenced by hash and never leaves the server.
+
+## Limitations
 
 - Needs `git` on the machine
-- No Git LFS, and no submodules inside the pushed folder
-- The branch must accept direct pushes
+- No Git LFS (soru refuses folders with LFS files), and submodules inside the pushed folder aren't kept
+- The branch must already exist and accept direct pushes; protected branches need a pull request
 - Downloads every tree of the tip commit, though no file contents
+- Built and tested on Linux and macOS; Windows isn't supported yet
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

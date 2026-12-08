@@ -1,0 +1,151 @@
+//! The boundary between soru's push logic and the Git implementation underneath.
+//!
+//! Everything that talks to Git goes through [`Engine`], so another implementation (a native
+//! one, or a test wrapper) can replace the git CLI without touching the push logic.
+
+pub mod git_cli;
+
+use std::fmt;
+use std::path::Path;
+
+use crate::exit::Result;
+
+/// The id of Git's empty tree, which every Git knows without storing it.
+pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+/// A Git object id, as hex.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Oid(String);
+
+impl Oid {
+    pub fn new(hex: impl Into<String>) -> Self {
+        Self(hex.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The first 12 characters, for messages.
+    pub fn short(&self) -> &str {
+        &self.0[..self.0.len().min(12)]
+    }
+}
+
+impl fmt::Display for Oid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// What a tree entry points to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Blob,
+    Tree,
+    /// A submodule (gitlink).
+    Commit,
+}
+
+impl Kind {
+    /// How a user would call it.
+    pub fn noun(self) -> &'static str {
+        match self {
+            Self::Blob => "file",
+            Self::Tree => "folder",
+            Self::Commit => "submodule",
+        }
+    }
+}
+
+/// One entry of a tree: mode, kind and object id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub mode: String,
+    pub kind: Kind,
+    pub oid: Oid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeKind {
+    Added,
+    Modified,
+    Deleted,
+}
+
+impl ChangeKind {
+    pub fn letter(self) -> char {
+        match self {
+            Self::Added => 'A',
+            Self::Modified => 'M',
+            Self::Deleted => 'D',
+        }
+    }
+}
+
+/// A file that differs between two trees.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub kind: ChangeKind,
+    pub path: String,
+}
+
+/// The tip of a branch after fetching it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fetched {
+    pub tip: Oid,
+    /// False when the server ignored the blob filter and sent file contents too.
+    pub filtered: bool,
+}
+
+/// A local folder hashed into a tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirTree {
+    pub oid: Oid,
+    /// Nested Git repositories that were left out, relative to the folder.
+    pub skipped: Vec<String>,
+}
+
+/// How a push ended, when the host answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PushOutcome {
+    Pushed,
+    /// The branch moved since it was fetched (not a fast-forward).
+    Stale,
+    /// The host refused it (hook, protected branch, permissions). Holds the host's reason.
+    Refused(Vec<String>),
+}
+
+pub trait Engine {
+    /// The remote's default branch (what its `HEAD` points to).
+    fn default_branch(&mut self) -> Result<String>;
+
+    /// Fetch the tip of `branch`: the commit and its trees, never file contents.
+    fn fetch_tip(&mut self, branch: &str) -> Result<Fetched>;
+
+    /// The entry at `path` in `treeish`, or `None` if nothing is there. A failed lookup is an
+    /// error, never `None`.
+    fn entry(&mut self, treeish: &Oid, path: &str) -> Result<Option<Entry>>;
+
+    /// Hash `dir` into a tree, honouring `.gitignore` files inside it. With `seed`, start from
+    /// that tree and never delete (overlay); without, the tree is exactly the folder.
+    fn write_dir(&mut self, dir: &Path, seed: Option<&Oid>) -> Result<DirTree>;
+
+    /// A commit on top of `parent` whose tree is `parent`'s with `subtree` at `path`.
+    /// `author` is `Name <email>`; `None` uses the user's Git identity.
+    fn commit(
+        &mut self,
+        parent: &Oid,
+        path: &str,
+        subtree: &Oid,
+        message: &str,
+        author: Option<&str>,
+    ) -> Result<Oid>;
+
+    /// Push `commit` to `branch`, fast-forward only. Never forces.
+    fn push(&mut self, commit: &Oid, branch: &str) -> Result<PushOutcome>;
+
+    /// Files that differ from `from` (`None`: the empty tree) to `to`, limited to `path` if
+    /// given. Compares object ids only, so it never downloads file contents.
+    fn changes(&mut self, from: Option<&Oid>, to: &Oid, path: Option<&str>) -> Result<Vec<Change>>;
+}

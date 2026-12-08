@@ -4,11 +4,15 @@
 //! - `<path>` is everything after the last `:`; relative, no empty/`.`/`..` segments, not the root.
 //! - The branch separator is the first `@` whose prefix (minus any `scheme://`) contains a `/`,
 //!   which skips `git@` / `user@` in URLs and allows `/` in branch names.
-//! - `owner/repo` (no scheme, user or host) expands to `https://github.com/owner/repo.git`.
+//! - `owner/repo` (no scheme, user or host) expands to `https://<host>/owner/repo.git`, where
+//!   `<host>` is `SORU_DEFAULT_HOST` (default `github.com`).
 //! - The remote must name a repository (contain a `/`).
 
 use std::fmt;
 use std::str::FromStr;
+
+/// The host `owner/repo` expands to unless `SORU_DEFAULT_HOST` says otherwise.
+pub const DEFAULT_HOST: &str = "github.com";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -27,6 +31,7 @@ pub enum TargetError {
     NotARepository(String),
     BadBranch(String),
     BadPath(String),
+    BadHost(String),
 }
 
 impl fmt::Display for TargetError {
@@ -42,6 +47,10 @@ impl fmt::Display for TargetError {
             ),
             Self::BadBranch(why) => write!(f, "bad branch: {why}"),
             Self::BadPath(why) => write!(f, "bad path: {why}"),
+            Self::BadHost(host) => write!(
+                f,
+                "SORU_DEFAULT_HOST=`{host}` isn't a host name; use something like `gitlab.com`"
+            ),
         }
     }
 }
@@ -52,7 +61,9 @@ impl FromStr for Target {
     type Err = TargetError;
 
     fn from_str(input: &str) -> Result<Self, Self::Err> {
-        parse(input)
+        let host = std::env::var("SORU_DEFAULT_HOST").ok();
+        let host = host.as_deref().filter(|h| !h.is_empty());
+        parse_with_host(input, host.unwrap_or(DEFAULT_HOST))
     }
 }
 
@@ -65,7 +76,14 @@ impl fmt::Display for Target {
     }
 }
 
+/// Parse with `owner/repo` expanding to GitHub.
+#[cfg(test)]
 pub fn parse(input: &str) -> Result<Target, TargetError> {
+    parse_with_host(input, DEFAULT_HOST)
+}
+
+/// Parse with `owner/repo` expanding to `https://<host>/owner/repo.git`.
+pub fn parse_with_host(input: &str, host: &str) -> Result<Target, TargetError> {
     let input = input.trim();
     let (head, raw_path) = input.rsplit_once(':').ok_or(TargetError::MissingPath)?;
     if raw_path.trim().is_empty() {
@@ -85,7 +103,7 @@ pub fn parse(input: &str) -> Result<Target, TargetError> {
     }
 
     Ok(Target {
-        remote: expand_shorthand(remote),
+        remote: expand_shorthand(remote, host)?,
         branch,
         path,
     })
@@ -104,7 +122,7 @@ fn split_branch(head: &str) -> (&str, Option<String>) {
     (head, None)
 }
 
-fn expand_shorthand(remote: &str) -> String {
+fn expand_shorthand(remote: &str, host: &str) -> Result<String, TargetError> {
     let is_name = |s: &str| {
         s.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
             && s.chars()
@@ -112,10 +130,20 @@ fn expand_shorthand(remote: &str) -> String {
     };
     match remote.split_once('/') {
         Some((owner, repo)) if is_name(owner) && is_name(repo) => {
+            let host_ok = host
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric())
+                && host
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | ':'));
+            if !host_ok {
+                return Err(TargetError::BadHost(host.to_string()));
+            }
             let repo = repo.strip_suffix(".git").unwrap_or(repo);
-            format!("https://github.com/{owner}/{repo}.git")
+            Ok(format!("https://{host}/{owner}/{repo}.git"))
         }
-        _ => remote.to_string(),
+        _ => Ok(remote.to_string()),
     }
 }
 
@@ -143,6 +171,12 @@ fn normalize_path(raw: &str) -> Result<String, TargetError> {
     }
     if path.contains('\\') {
         return Err(TargetError::BadPath(format!("`{raw}`: use `/`, not `\\`")));
+    }
+    if path.chars().any(char::is_control) {
+        return Err(TargetError::BadPath(format!(
+            "`{}`: it can't contain control characters",
+            raw.escape_debug()
+        )));
     }
     for segment in path.split('/') {
         let why = match segment {
@@ -316,6 +350,40 @@ mod tests {
                 "{bad} should be rejected"
             );
         }
+    }
+
+    #[test]
+    fn shorthand_follows_the_default_host() {
+        assert_eq!(
+            parse_with_host("group/proj@dev:out", "gitlab.com")
+                .unwrap()
+                .remote,
+            "https://gitlab.com/group/proj.git"
+        );
+        assert_eq!(
+            parse_with_host("o/r:x", "git.example.com:8443")
+                .unwrap()
+                .remote,
+            "https://git.example.com:8443/o/r.git"
+        );
+        assert!(matches!(
+            parse_with_host("o/r:x", "https://gitlab.com"),
+            Err(TargetError::BadHost(_))
+        ));
+        // Full URLs don't care about the default host, even a bad one.
+        assert_eq!(
+            parse_with_host("git@gitlab.com:g/p.git:x", "bad host")
+                .unwrap()
+                .remote,
+            "git@gitlab.com:g/p.git"
+        );
+    }
+
+    #[test]
+    fn control_characters_in_paths() {
+        assert!(matches!(parse("o/r:a\nb"), Err(TargetError::BadPath(_))));
+        assert!(matches!(parse("o/r:a\tb"), Err(TargetError::BadPath(_))));
+        assert_eq!(parse("o/r:my reports/ü").unwrap().path, "my reports/ü");
     }
 
     #[test]
