@@ -47,6 +47,8 @@ cargo install --git https://github.com/anistark/soru
 
 Either way you need Rust 1.95 or newer.
 
+In a terminal, `soru --version` tells you when a newer release is out and how to update (`cargo install soru --locked`). Piped, it prints only the version. `SORU_NO_UPDATE_CHECK=1` turns the check off.
+
 By default soru runs git 2.34 or newer from your `PATH`, with your git credentials (SSH keys, credential helpers). With `--engine native` it doesn't need git at all: see [Engines](#engines).
 
 ## Usage

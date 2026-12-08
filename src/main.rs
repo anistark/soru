@@ -5,13 +5,14 @@ use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Args, Parser, Subcommand};
+use clap::builder::styling::{AnsiColor, Style, Styles};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use soru::{Code, EngineKind, Exit, Failure, Mode, Result, Target, Ui, output, target};
 
 /// Push a folder into any Git repo at an exact path, without cloning it.
 #[derive(Parser)]
-#[command(name = "soru", version, about)]
+#[command(name = "soru", version, about, styles = STYLES)]
 struct Cli {
     /// Which Git implementation to use: `git` (the system git) or `native` (built in, no git
     /// needed) [env: SORU_ENGINE] [default: git]
@@ -127,7 +128,10 @@ struct Done {
 }
 
 fn main() -> ExitCode {
-    let cli = match Cli::try_parse() {
+    let cli = match command()
+        .try_get_matches()
+        .and_then(|matches| Cli::from_arg_matches(&matches))
+    {
         Ok(cli) => cli,
         Err(e) => return bad_arguments(e),
     };
@@ -189,8 +193,95 @@ fn main() -> ExitCode {
 }
 
 /// clap's own errors (exit 2); as JSON too when `--json` was asked for.
+/// ANSI colours rather than fixed ones, so help follows the terminal's own theme. clap writes
+/// them only to a terminal and honours `NO_COLOR` and `CLICOLOR`.
+const STYLES: Styles = Styles::styled()
+    .header(AnsiColor::Green.on_default().bold())
+    .usage(AnsiColor::Green.on_default().bold())
+    .literal(AnsiColor::Cyan.on_default().bold())
+    .placeholder(AnsiColor::Cyan.on_default())
+    .error(AnsiColor::Red.on_default().bold())
+    .valid(AnsiColor::Green.on_default())
+    .invalid(AnsiColor::Yellow.on_default());
+
+const DOCS: &str = "https://anistark.github.io/soru";
+
+/// The CLI with its help dressed up: the docs link at the end, and the pixel wordmark on top
+/// when help goes to a terminal.
+fn command() -> clap::Command {
+    let header = STYLES.get_header();
+    let cmd = Cli::command().after_help(format!("{header}Docs:{header:#} {DOCS}"));
+    match banner() {
+        Some(banner) => cmd.about(banner),
+        None => cmd,
+    }
+}
+
+/// "soru" in half-block pixels, with the version and tagline beside it. Only for a terminal at
+/// least 60 columns wide (going by `COLUMNS` when it's exported), so piped help stays plain.
+fn banner() -> Option<String> {
+    if !io::stdout().is_terminal() || !io::stderr().is_terminal() {
+        return None;
+    }
+    let narrow = std::env::var("COLUMNS")
+        .ok()
+        .and_then(|c| c.parse::<usize>().ok())
+        .is_some_and(|c| c < 60);
+    if narrow {
+        return None;
+    }
+    let mark = AnsiColor::Green.on_default();
+    let name = AnsiColor::Green.on_default().bold();
+    let dim = Style::new().dimmed();
+    let version = env!("CARGO_PKG_VERSION");
+    let side = [
+        format!("{name}soru{name:#} {dim}{version}{dim:#}"),
+        "push a folder into any git repo".to_owned(),
+        "at an exact path, without cloning it".to_owned(),
+    ];
+    let pixels = [
+        " ▄▄▄  ▄▄  ▄ ▄▄ ▄  ▄",
+        "▀▄▄  █  █ █▀   █  █",
+        "▄▄▄▀ ▀▄▄▀ █    ▀▄▄█",
+    ];
+    let lines: Vec<String> = pixels
+        .iter()
+        .zip(&side)
+        .map(|(p, s)| format!("{mark}{p}{mark:#}   {s}"))
+        .collect();
+    Some(lines.join("\n"))
+}
+
+/// After `--version`, a line about a newer release on crates.io. Only when both stdout and
+/// stderr are a terminal, so scripts reading the version never wait on the network.
+fn update_notice() {
+    if !io::stdout().is_terminal() || !io::stderr().is_terminal() {
+        return;
+    }
+    let Some(latest) = soru::update::available() else {
+        return;
+    };
+    let plain = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
+        || std::env::var("CLICOLOR").is_ok_and(|v| v == "0");
+    let (warn, literal) = if plain {
+        (Style::new(), Style::new())
+    } else {
+        (AnsiColor::Yellow.on_default().bold(), *STYLES.get_literal())
+    };
+    let current = env!("CARGO_PKG_VERSION");
+    eprintln!();
+    eprintln!("{warn}Update available:{warn:#} {current} → {latest}");
+    eprintln!("To update, run: {literal}cargo install soru --locked{literal:#}");
+    eprintln!("What's new: {DOCS}/reference/changelog/");
+}
+
 fn bad_arguments(e: clap::Error) -> ExitCode {
     use clap::error::ErrorKind;
+    if e.kind() == ErrorKind::DisplayVersion {
+        let _ = e.print();
+        update_notice();
+        return Exit::Ok.into();
+    }
     let informational = matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion);
     if !informational && std::env::args().any(|a| a == "--json") {
         let message = e.kind().to_string();

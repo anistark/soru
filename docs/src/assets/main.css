@@ -43,7 +43,7 @@
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
-/* Themes: Tokyo Night (dark) and Catppuccin Latte (light). Text colours meet WCAG AA on
+/* Themes: Tokyo Night (dark) and a coffee reading theme with Catppuccin Latte accents (light). Text colours meet WCAG AA on
    their backgrounds; the paler accents only mark decoration (prompts, heading markers). */
 :root,
 [data-theme="dark"] {
@@ -67,20 +67,21 @@
 }
 
 [data-theme="light"] {
-  --bg: #eff1f5; /* latte base */
-  --panel: #e6e9ef; /* mantle */
-  --panel-2: #dce0e8; /* crust */
-  --line: #ccd0da; /* surface0 */
-  --fg: #4c4f69; /* text */
-  --dim: #5c5f77; /* subtext1 */
-  --green: #40a02b; /* green */
-  --amber: #fe640b; /* peach */
-  --label: #8839ef; /* mauve */
-  --code: #8839ef; /* mauve */
-  --cyan: #1e66f5; /* blue */
-  --red: #d20f39; /* red */
-  --magenta: #ea76cb; /* pink */
-  --select: #ccd0da; /* surface0 */
+  /* A coffee reading background with Catppuccin Latte's accents, darkened to stay readable. */
+  --bg: #f4ead5; /* latte foam */
+  --panel: #ece0c4; /* latte */
+  --panel-2: #e3d2ae; /* café au lait */
+  --line: #d4c19b;
+  --fg: #3b2e22; /* espresso, 11:1 */
+  --dim: #6b5641; /* mocha, 5.8:1 */
+  --green: #2b6e1c; /* latte green, darker */
+  --amber: #c95a12; /* burnt peach (decoration only) */
+  --label: #7c2fe0; /* latte mauve, darker */
+  --code: #7c2fe0;
+  --cyan: #1a5ae0; /* latte blue, darker */
+  --red: #b80d32; /* latte red, darker */
+  --magenta: #a3367f; /* latte pink, darker */
+  --select: #e3d2ae;
   --active: var(--fg);
   --glow: none;
   color-scheme: light;

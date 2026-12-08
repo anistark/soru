@@ -93,6 +93,8 @@ Every command works in a throwaway bare repository in the OS temp dir (deleted a
 
 Summaries go to stdout (with a web link for GitHub, GitLab and Codeberg). Progress, warnings and errors go to stderr.
 
+**Help** (`main.rs`, `command()`): clap `STYLES` in ANSI colours, a docs link in `after_help`, and on a terminal (stdout and stderr, `COLUMNS` not under 60) the half-block wordmark replaces the `about` line. `--version` prints the plain `soru <version>` line, then (both streams a terminal, `SORU_NO_UPDATE_CHECK` unset) `update::available()` reads `https://index.crates.io/so/ru/soru` with a 2 s timeout and, for a newer stable release, adds an "Update available" notice with `cargo install soru --locked` on stderr.
+
 ### Automation (v0.6)
 
 - **Library** (`src/lib.rs`): `soru::push(&PushOptions, &mut dyn Ui) -> Result<Pushed>`, `soru::pull(&PullOptions, ..) -> Result<pull::Report>`, `soru::status(&StatusOptions, ..)`. Target and state resolution, argument checks, engine choice (`open_engine`) and pull requests live here. `Pushed::problem()` is a pull request that failed after the push; `pull::Report::problem()` is files left in conflict. `src/main.rs` only parses arguments, renders and prints. Reports derive `Serialize`; that serialization *is* the JSON format.
@@ -120,6 +122,7 @@ Summaries go to stdout (with a web link for GitHub, GitLab and Codeberg). Progre
 - `SORU_FORGE`: `github`, `gitlab` or `forgejo`, for `--pr` and web links when the host name doesn't say.
 - `SORU_SCRATCH_DIR`: keep the scratch repository in this folder instead of a temp dir, and don't delete it. For debugging and tests (the tests use it to check what was downloaded).
 - `SORU_ENGINE`: `git` or `native`, when `--engine` isn't given.
+- `SORU_NO_UPDATE_CHECK`: anything but empty or `0` stops `--version` checking crates.io.
 - `SORU_TOKEN` and the host token variables above: HTTPS credentials for the native engine.
 
 ## Where things are
@@ -141,6 +144,7 @@ src/engine/git_cli.rs    GitCli: the Engine on the system git binary, version ch
 src/engine/native/mod.rs Native: the Engine on gix (lazy fetching, dirwalk hashing, tree editing)
 src/engine/native/wire.rs fetch (ls-refs, filtered fetch) and push (pack writer, receive-pack, report-status)
 src/engine/native/auth.rs HTTPS credentials from token variables and host CLIs
+src/update.rs            the update check behind --version (crates.io sparse index, version comparison)
 src/plan.rs              change counts and file lists
 src/output.rs            push, pull and status summaries
 src/exit.rs              Exit codes and Failure (message, details, hint)

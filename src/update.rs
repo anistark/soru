@@ -1,0 +1,153 @@
+//! The update check behind `soru --version`: the newest release on crates.io, read from the
+//! sparse index (the file cargo itself reads), compared with this build.
+
+use std::time::Duration;
+
+/// soru's entry in the crates.io sparse index: one JSON line per published version.
+pub const INDEX: &str = "https://index.crates.io/so/ru/soru";
+
+/// Set to anything but empty or `0` to skip the check.
+pub const OPT_OUT: &str = "SORU_NO_UPDATE_CHECK";
+
+/// The newest stable release, when it's newer than this build. `None` when the check is turned
+/// off, the index can't be reached within two seconds, or this build is already the newest.
+pub fn available() -> Option<String> {
+    let off = std::env::var(OPT_OUT).is_ok_and(|v| !v.is_empty() && v != "0");
+    if off {
+        return None;
+    }
+    check(env!("CARGO_PKG_VERSION"), INDEX)
+}
+
+/// The newest stable version in the index at `url`, when it's newer than `current`.
+pub fn check(current: &str, url: &str) -> Option<String> {
+    let client = reqwest::blocking::Client::builder()
+        .user_agent(concat!(
+            "soru/",
+            env!("CARGO_PKG_VERSION"),
+            " (https://github.com/anistark/soru)"
+        ))
+        .connect_timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(2))
+        .build()
+        .ok()?;
+    let response = client.get(url).send().ok()?.error_for_status().ok()?;
+    newer(current, &response.text().ok()?)
+}
+
+/// The newest stable, not yanked version in an index file, when it's newer than `current`.
+fn newer(current: &str, index: &str) -> Option<String> {
+    let current = Version::parse(current)?;
+    let latest = index
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|entry| entry["yanked"] != true)
+        .filter_map(|entry| Version::parse(entry["vers"].as_str()?))
+        .filter(|v| !v.pre)
+        .max()?;
+    (latest > current).then(|| latest.to_string())
+}
+
+/// `major.minor.patch`, and whether it's a pre-release (`-…`). Build metadata (`+…`) is ignored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Version {
+    major: u64,
+    minor: u64,
+    patch: u64,
+    pre: bool,
+}
+
+impl Version {
+    fn parse(text: &str) -> Option<Version> {
+        let text = text.split('+').next()?;
+        let (core, pre) = match text.split_once('-') {
+            Some((core, _)) => (core, true),
+            None => (text, false),
+        };
+        let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
+        let version = Version {
+            major: parts.next()??,
+            minor: parts.next()??,
+            patch: parts.next()??,
+            pre,
+        };
+        parts.next().is_none().then_some(version)
+    }
+}
+
+impl Ord for Version {
+    /// A pre-release comes before its release (`1.0.0-rc.1` < `1.0.0`). Two pre-releases of
+    /// the same version count as equal: the check only offers stable releases.
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (self.major, self.minor, self.patch, !self.pre).cmp(&(
+            other.major,
+            other.minor,
+            other.patch,
+            !other.pre,
+        ))
+    }
+}
+
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INDEX_FILE: &str = r#"{"name":"soru","vers":"0.5.0","yanked":false}
+{"name":"soru","vers":"0.6.0","yanked":false}
+{"name":"soru","vers":"0.10.0","yanked":true}
+{"name":"soru","vers":"0.7.0-rc.1","yanked":false}
+{"name":"soru","vers":"0.6.1","yanked":false}
+not json
+"#;
+
+    #[test]
+    fn offers_the_newest_stable_release() {
+        assert_eq!(newer("0.6.0", INDEX_FILE).as_deref(), Some("0.6.1"));
+        assert_eq!(newer("0.5.0", INDEX_FILE).as_deref(), Some("0.6.1"));
+    }
+
+    #[test]
+    fn says_nothing_when_up_to_date_or_ahead() {
+        assert_eq!(newer("0.6.1", INDEX_FILE), None);
+        assert_eq!(newer("0.7.0", INDEX_FILE), None);
+        assert_eq!(newer("0.6.0", ""), None);
+        assert_eq!(newer("not a version", INDEX_FILE), None);
+    }
+
+    #[test]
+    fn a_release_is_newer_than_its_pre_release() {
+        assert_eq!(newer("0.6.1-rc.1", INDEX_FILE).as_deref(), Some("0.6.1"));
+    }
+
+    #[test]
+    fn parses_versions() {
+        let v = |s| Version::parse(s);
+        assert!(v("1.2.3").is_some_and(|v| !v.pre && v.to_string() == "1.2.3"));
+        assert!(v("1.2.3-beta.1+build").is_some_and(|v| v.pre));
+        assert!(v("1.2.3+build").is_some_and(|v| !v.pre));
+        assert!(v("0.10.0") > v("0.9.9"));
+        assert_eq!(v("1.2"), None);
+        assert_eq!(v("1.2.3.4"), None);
+        assert_eq!(v("1.x.3"), None);
+    }
+
+    /// Reads the real index: `cargo test real_index -- --ignored` (needs the network).
+    #[test]
+    #[ignore]
+    fn real_index() {
+        assert!(check("0.0.1", INDEX).is_some());
+        assert_eq!(check("999.0.0", INDEX), None);
+    }
+}

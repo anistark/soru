@@ -13,6 +13,7 @@ order: 4
 | `SORU_DEFAULT_HOST` | The host `owner/repo` expands to (default `github.com`) |
 | `SORU_FORGE` | `github`, `gitlab` or `forgejo`, for `--pr` and web links when the host name doesn't say |
 | `SORU_TOKEN` | An HTTPS token for the native engine and the LFS store |
+| `SORU_NO_UPDATE_CHECK` | Set to `1` to stop `soru --version` checking crates.io for a newer release |
 | `SORU_SCRATCH_DIR` | Keep the temporary repository in this folder and don't delete it (debugging) |
 
 ## Host tokens (native engine)

@@ -35,6 +35,7 @@ pub mod state;
 pub mod status;
 mod sync;
 pub mod target;
+pub mod update;
 
 #[cfg(test)]
 #[path = "../tests/common/mod.rs"]

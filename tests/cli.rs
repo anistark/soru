@@ -11,6 +11,16 @@ mod bin;
 use bin::{p, soru, soru_with};
 use common::{BareRemote, Mirror, TempDir, git, noise, seed, write};
 
+/// Scripts read `--version`: one line on stdout, nothing on stderr, and no update check
+/// (that runs only when both are a terminal).
+#[test]
+fn version_is_one_line_when_piped() {
+    let run = soru(&["--version"]);
+    run.ok();
+    assert_eq!(run.stdout, format!("soru {}\n", env!("CARGO_PKG_VERSION")));
+    assert_eq!(run.stderr, "");
+}
+
 /// The layout the spike tests used: a target folder with siblings at every level.
 fn spike_remote() -> (BareRemote, Mirror) {
     let remote = BareRemote::new();

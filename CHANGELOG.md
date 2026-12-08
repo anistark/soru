@@ -4,6 +4,12 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Changed
+- `soru --help` (and bare `soru`) opens with a pixel wordmark and colours its headings, commands and flags on a terminal, and ends with a link to the docs. Piped help stays plain, `NO_COLOR` turns the colours off, and `--version` is still one line.
+
+### Added
+- `soru --version` in a terminal says when a newer release is on crates.io, with the command to update. It gives up after two seconds and stays quiet offline. Piped, it prints only the version line. `SORU_NO_UPDATE_CHECK=1` turns it off.
+
 ## [0.6.0] - 2026-12-09
 
 ### Added
