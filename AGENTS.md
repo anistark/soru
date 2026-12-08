@@ -110,7 +110,7 @@ tests/common/mod.rs      test helpers (hermetic git, bare remotes, mirrors); als
 tests/common/bin.rs      running the soru binary (integration tests only)
 justfile                 dev commands (`just --list`)
 assets/logo/             logo files (generated; don't edit the SVGs by hand)
-.github/workflows/ci.yml just check on Ubuntu and macOS, MSRV 1.85 build, Windows build
+.github/workflows/ci.yml just check and an MSRV 1.85 build, both on Ubuntu
 ```
 
 Every git call goes through the `Engine` trait, so another implementation can replace `GitCli` without touching `push.rs`, `pull.rs` or `status.rs`. The decision logic in `sync.rs` never touches git. Keep `main.rs` to CLI wiring.
@@ -127,7 +127,7 @@ just soru push --dry-run ./some-dir owner/repo@main:some/path   # soru from sour
 just publish --dry-run        # checks, then cargo publish; releases happen only this way, by the owner
 ```
 
-CI runs `just check` on Ubuntu and macOS, plus an MSRV (1.85) build and a Windows build. All pass before a change is done.
+CI runs `just check` and an MSRV (1.85) build, both on Ubuntu. All pass before a change is done. macOS and Windows aren't checked in CI, so run `just check` locally when you touch platform-specific code.
 
 The push scenarios can run against a real host on a throwaway repository: `SORU_TEST_REMOTE=<url> cargo test real_host -- --ignored`. They use a fresh `soru-test/…` branch and delete it at the end.
 
