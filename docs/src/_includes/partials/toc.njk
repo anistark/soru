@@ -1,0 +1,9 @@
+<aside class="toc" aria-label="on this page">
+  <p class="toc-title"><span class="dim">#</span> on this page</p>
+  <ul>
+    {% for h in toc %}
+    <li class="lvl-{{ h.level }}"><a href="#{{ h.id }}" data-toc="{{ h.id }}">{{ h.text }}</a></li>
+    {% endfor %}
+  </ul>
+  <a class="to-top" href="#content">↑ top</a>
+</aside>

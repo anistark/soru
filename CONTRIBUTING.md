@@ -24,6 +24,10 @@ just soru push ./some-dir owner/repo@main:some/path   # soru from source, like t
 
 `just --list` shows every command.
 
+## Docs
+
+The documentation site lives in `docs/` (Eleventy, Tailwind and TypeScript, with pnpm). Pages are Markdown in `docs/src/docs/<section>/`. Run `just docs` for a live preview on http://localhost:8080, or `just docs-build` for what the Pages workflow builds. A change in behaviour updates the docs page that describes it in the same pull request.
+
 ## Tests
 
 - Unit tests live next to the code. End-to-end tests of the binary are in `tests/cli.rs`.

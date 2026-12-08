@@ -158,8 +158,10 @@ tests/common/bin.rs      running the soru binary (integration tests only)
 tests/common/http.rs     a smart-HTTP server (`git http-backend` behind a tiny HTTP front, optional basic auth) and a minimal LFS batch server
 justfile                 dev commands (`just --list`)
 assets/logo/             logo files (generated; don't edit the SVGs by hand)
+docs/                    the docs site: Eleventy 3 + Tailwind 4 + TypeScript (pnpm), pages in docs/src/docs/<section>/*.md, deployed to GitHub Pages
 action.yml               the GitHub Action (composite: install, soru --json push, outputs)
 .github/workflows/ci.yml just check, the Action (dry run) and an MSRV 1.95 build, all on Ubuntu
+.github/workflows/docs.yml builds docs/ (type-check, SORU_DOCS_PREFIX=/soru/) and deploys it to Pages on pushes to main that touch it
 ```
 
 Every git call goes through the `Engine` trait, so `push.rs`, `pull.rs` and `status.rs` don't know which engine runs. The decision logic in `sync.rs` never touches git. Keep `main.rs` to CLI wiring; behaviour belongs in the library.
@@ -176,6 +178,8 @@ just format                   # format the code
 just soru push --dry-run ./some-dir owner/repo@main:some/path   # soru from source, args passed as is
 just publish --dry-run        # checks, then cargo publish, then just gh-tag; releases happen only this way, by the owner
 just gh-tag                   # tag v<version> and push the tag (run by just publish)
+just docs                     # the docs site with live reload on http://localhost:8080
+just docs-build               # build the docs as the Pages workflow does (type-check included)
 ```
 
 CI runs `just check` and an MSRV (1.95) build, both on Ubuntu. All pass before a change is done. macOS and Windows aren't checked in CI, so run `just check` locally when you touch platform-specific code.
@@ -219,5 +223,8 @@ Planned and finished work lives in `plan/ROADMAP.md`, with the vision in `plan/o
 - **Compare with real git.** `tests/fidelity.rs` builds the tree git (and git-lfs) would commit in a clone and checks soru pushes exactly that. Keep new file-handling behaviour under such a comparison.
 - **Tests that run git must be hermetic.** Use the helpers in `tests/common/mod.rs`: no global or system config, a fixed identity.
 - **Run the binary,** not only the tests. Try `just soru push --dry-run …` and a real push against a local bare remote, and check the exit code.
+- **Keep the docs true too.** `docs/src/docs/` describes the behaviour for users (and the README summarizes it): a change in behaviour updates the page that covers it. The docs' version comes from `Cargo.toml` and the changelog page from `CHANGELOG.md`.
+- **Docs fonts** are self-hosted (OFL 1.1, licenses served next to them): Pixelspace (`docs/src/fonts/`, from `anistark/pixelspace`) for the brand (wordmark line, page titles, tree lines, stats), JetBrains Mono (`@fontsource-variable/jetbrains-mono`) for everything else. Pixelspace has one weight and is 6/7 em wide; the tree's glyphs are set at 0.7em to keep JetBrains Mono's 0.6em columns.
+- **Docs pages:** front matter has `title`, `description` (quoted: a `: ` breaks YAML), `section` and `order`. A ```` ```console ```` block is a terminal session (`$ ` lines are the commands copied). `{{` in a page is Nunjucks: wrap literal `${{ }}` in `{% raw %}`. No hard wraps, no max widths in the CSS.
 - **Keep this file true.** If it describes something that no longer matches the code, fix it in the same change.
 - **Report what you checked and what you didn't.**

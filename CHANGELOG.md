@@ -9,6 +9,7 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 - Stable error codes (`conflict`, `protected-branch`, `delete-refused`, ...) next to the exit codes, in `--json`, MCP and the library. The README lists them all.
 - `soru mcp`: an MCP server with `soru_push`, `soru_pull` and `soru_status` tools, for AI agents. Works with clients on the current (2026-07-28) and older protocol versions.
 - A GitHub Action in this repository (`uses: anistark/soru@v0.6.0`): push a folder from a workflow, with the result as step outputs.
+- A documentation site: [anistark.github.io/soru](https://anistark.github.io/soru/).
 - soru is now a library too: `soru::push`, `soru::pull` and `soru::status`, with the command as a thin layer over them.
 
 ### Changed

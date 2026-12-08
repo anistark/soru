@@ -1,0 +1,35 @@
+{
+  "name": "soru-docs",
+  "private": true,
+  "type": "module",
+  "description": "The soru documentation site",
+  "scripts": {
+    "dev": "tsx scripts/dev.ts",
+    "build": "pnpm run build:site && pnpm run build:css && pnpm run build:js",
+    "build:site": "tsx node_modules/@11ty/eleventy/cmd.cjs --config=eleventy.config.ts",
+    "build:css": "tailwindcss -i src/assets/main.css -o _site/assets/main.css --minify",
+    "build:js": "esbuild src/assets/main.ts --bundle --minify --format=esm --target=es2022 --outfile=_site/assets/main.js",
+    "check": "tsc --noEmit"
+  },
+  "packageManager": "pnpm@10.15.1",
+  "devDependencies": {
+    "@11ty/eleventy": "3.1.8",
+    "@11ty/eleventy-plugin-syntaxhighlight": "5.0.2",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
+    "@tailwindcss/cli": "4.3.5",
+    "@types/markdown-it": "^14.2.0",
+    "@types/node": "^26.6.11",
+    "esbuild": "0.28.2",
+    "markdown-it": "15.0.3",
+    "markdown-it-anchor": "10.1.0",
+    "tailwindcss": "4.3.5",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "@parcel/watcher"
+    ]
+  }
+}

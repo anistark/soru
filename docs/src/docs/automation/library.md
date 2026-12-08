@@ -1,0 +1,56 @@
+---
+title: "Library"
+description: "Use soru from Rust: push, pull and status with options and typed reports."
+section: automation
+order: 4
+home: true
+---
+
+## The soru crate
+
+The `soru` command is a thin layer over a library. Add it to a Rust project:
+
+```console
+$ cargo add soru
+```
+
+```rust
+use soru::{PushOptions, Quiet};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut options = PushOptions::new("./site");
+    options.target = Some("anistark/docs@main:soru".parse()?);
+    options.message = Some("docs: publish".into());
+    match soru::push(&options, &mut Quiet) {
+        Ok(pushed) => println!("{:?}", pushed.report.status),
+        Err(failure) => eprintln!("{} ({})", failure.message, failure.code),
+    }
+    Ok(())
+}
+```
+
+## The API
+
+- **`soru::push(&PushOptions, &mut dyn Ui) -> Result<Pushed>`.** `Pushed` holds the report and, with `pr`, the pull request. `Pushed::problem()` is a pull request that failed after the push worked.
+- **`soru::pull(&PullOptions, &mut dyn Ui) -> Result<pull::Report>`.** `Report::problem()` is files left in conflict.
+- **`soru::status(&StatusOptions, &mut dyn Ui) -> Result<status::Report>`.**
+- **`Failure`** has a `code` (`soru::Code`, the [stable codes](/reference/errors/)), an `exit`, a `message`, `details` and a `hint`. `failure.to_json()` gives the `--json` error object.
+- **Reports implement `serde::Serialize`**: their JSON is exactly `--json`'s.
+
+## The Ui
+
+`Ui` is where progress goes and how questions are answered. `soru::Quiet` says nothing and never answers, so a replace that would delete more than 10 files needs `yes: true`. Implement `Ui` to show progress or ask the user:
+
+```rust
+struct Log;
+
+impl soru::Ui for Log {
+    fn info(&mut self, message: &str) { eprintln!("soru: {message}") }
+    fn warn(&mut self, message: &str) { eprintln!("soru: warning: {message}") }
+    fn confirm(&mut self, _question: &str) -> Option<bool> { None }
+}
+```
+
+## Engines
+
+`options.engine = Some(soru::EngineKind::Native)` picks the engine, otherwise `SORU_ENGINE` decides, else git. Both read git's environment and config from the process, like the command does.

@@ -1,0 +1,28 @@
+---
+layout: layouts/base.njk
+---
+{% set toc = content | toc %}
+{% set around = collections.docs | neighbours(page.url) %}
+<article class="doc">
+  <header class="doc-head">
+    <p class="crumb"><span class="dim">~/</span>{{ section | sectionTitle }}<span class="dim">/</span>{{ page.fileSlug }}</p>
+    <h1>{{ title }}</h1>
+    {% if description %}<p class="lead">{{ description }}</p>{% endif %}
+  </header>
+  {% if toc.length %}
+  <details class="toc-inline">
+    <summary>on this page <span class="dim">({{ toc.length }})</span></summary>
+    <ul>{% for h in toc %}<li class="lvl-{{ h.level }}"><a href="#{{ h.id }}">{{ h.text }}</a></li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+  <div class="prose">
+    {{ content | safe }}
+  </div>
+  <footer class="doc-foot">
+    <nav class="pager" aria-label="previous and next page">
+      {% if around.prev %}<a class="prev" href="{{ around.prev.url }}" data-key="prev"><span class="dim">cd</span> ../{{ around.prev.fileSlug }}<span class="label">{{ around.prev.data.title }}</span></a>{% else %}<span></span>{% endif %}
+      {% if around.next %}<a class="next" href="{{ around.next.url }}" data-key="next"><span class="dim">cd</span> ./{{ around.next.fileSlug }}<span class="label">{{ around.next.data.title }}</span></a>{% endif %}
+    </nav>
+    <p class="edit"><a href="{{ site.edit }}{{ page.inputPath | replace('./src/', '') }}">edit this page on GitHub</a> <span class="dim">·</span> <span class="dim">press</span> <kbd>[</kbd> <span class="dim">/</span> <kbd>]</kbd> <span class="dim">for previous and next</span></p>
+  </footer>
+</article>

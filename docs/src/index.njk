@@ -1,0 +1,43 @@
+---
+layout: layouts/base.njk
+title: soru
+---
+<section class="hero">
+  <div>
+    <p class="crumb">~/soru-docs</p>
+    <h1><span class="accent">soru</span> push<span class="cursor" aria-hidden="true"></span></h1>
+    <p class="tagline">Push a folder into any Git repo at an exact path, without cloning it.</p>
+    <p class="sub">Generated docs, a report, an agent's output, one package of a monorepo: soru puts a folder at <code>some/path</code> in a repository you can push to. It downloads a few kilobytes instead of the whole repository, never overwrites someone else's change, and pulls a single folder back down the same way.</p>
+    <div class="ctas">
+      <a class="btn primary" href="/start/quickstart/">./quickstart</a>
+      <a class="btn" href="/start/install/">cargo install soru</a>
+      <a class="btn" href="{{ site.repo }}" target="_blank" rel="noopener">github</a>
+    </div>
+  </div>
+  <div class="window">
+    <div class="window-bar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>~/site</div>
+<pre><code><span class="prompt" style="color:var(--green)">$</span> soru push ./public anistark/docs@main:soru
+<span class="dim">soru: fetching main from https://github.com/anistark/docs.git</span>
+soru: pushed <span style="color:var(--amber)">1dcc2abe268f</span> to main:soru (on top of ebb101e4c75e)
+  <span style="color:var(--green)">2 added</span>, <span style="color:var(--amber)">1 modified</span>
+  <span style="color:var(--cyan)">https://github.com/anistark/docs/tree/main/soru</span>
+
+<span class="prompt" style="color:var(--green)">$</span> soru pull anistark/docs:soru
+<span class="dim">soru: fetching main from https://github.com/anistark/docs.git</span>
+soru: pulled 14 files from main:soru (1dcc2abe268f) into soru
+
+<span class="prompt" style="color:var(--green)">$</span> <span class="cursor" aria-hidden="true"></span></code></pre>
+  </div>
+</section>
+
+<div class="stats">
+  <div class="stat"><b>25 KB</b><span>to push six folders deep into the Linux kernel, with the native engine (a depth-1 clone downloads 300 MB)</span></div>
+  <div class="stat"><b>0 force pushes</b><span>every push is a compare-and-swap on the branch: a change soru hasn't seen is never overwritten</span></div>
+  <div class="stat"><b>1 binary</b><span>works with any host git can push to, and with no git at all on the native engine</span></div>
+</div>
+
+<nav class="grid-ls" aria-label="what's in the docs">
+  {% for p in collections.docs %}{% if p.data.home %}
+  <a href="{{ p.url }}"><span class="perm">-rw-r--r--  {{ p.data.section | sectionTitle }}/</span><span class="name">{{ p.fileSlug }}</span><span class="what">{{ p.data.description }}</span></a>
+  {% endif %}{% endfor %}
+</nav>

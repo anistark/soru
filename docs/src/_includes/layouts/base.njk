@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-base="{{ '/' | htmlBaseUrl }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if title and page.url != "/" %}{{ title }} · {% endif %}soru docs</title>
+  <meta name="description" content="{{ description or site.tagline }}">
+  <meta name="color-scheme" content="dark light">
+  <meta property="og:title" content="{{ title or 'soru' }}">
+  <meta property="og:description" content="{{ description or site.tagline }}">
+  <meta property="og:image" content="{{ site.url }}/assets/social.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/assets/fonts/jetbrains-mono-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/assets/fonts/Pixelspace-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/assets/main.css">
+  <link rel="preload" href="/search.json" as="fetch" crossorigin id="search-index">
+  <script>
+    // The theme before first paint: saved choice, else the system's.
+    (() => {
+      const saved = localStorage.getItem("soru-theme");
+      const light = saved ? saved === "light" : matchMedia("(prefers-color-scheme: light)").matches;
+      document.documentElement.dataset.theme = light ? "light" : "dark";
+    })();
+  </script>
+</head>
+{% set toc = content | toc %}
+<body class="bg-bg text-fg font-mono antialiased">
+  <a href="#content" class="skip">skip to content</a>
+  <div class="shell">
+    {% include "partials/topbar.njk" %}
+    {% include "partials/sidebar.njk" %}
+    <main id="content" class="main" tabindex="-1">
+      {{ content | safe }}
+    </main>
+    {% if toc.length %}{% include "partials/toc.njk" %}{% endif %}
+  </div>
+  {% include "partials/search.njk" %}
+  <script type="module" src="/assets/main.js"></script>
+</body>
+</html>

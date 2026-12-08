@@ -11,6 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![MSRV](https://img.shields.io/badge/rust-1.95%2B-orange.svg)](https://www.rust-lang.org)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)
+[![Docs](https://img.shields.io/badge/docs-anistark.github.io%2Fsoru-5fd787.svg)](https://anistark.github.io/soru/)
 
 **Push a folder into any Git repo at an exact path, without cloning it.**
 
@@ -21,6 +22,8 @@ soru push ./reports anistark/soru@main:data/reports
 ```
 
 soru fetches the tip commit's trees (never the files), grafts your folder in at the path you name, and pushes a single commit on top. If someone else changed that path in the meantime, it stops and tells you. If they changed something else, it retries on the new tip. It never force-pushes.
+
+**Documentation:** [anistark.github.io/soru](https://anistark.github.io/soru/)
 
 ## Why
 

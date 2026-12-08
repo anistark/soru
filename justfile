@@ -22,6 +22,14 @@ test *args:
 test-native *args:
     SORU_ENGINE=native cargo test --test cli --test sync --test review --test fidelity --test json --test mcp {{args}}
 
+# Serve the docs site with live reload on http://localhost:8080 (needs pnpm)
+docs:
+    cd docs && pnpm install && pnpm dev
+
+# Build the docs site into docs/_site, as the Pages workflow does
+docs-build:
+    cd docs && pnpm install --frozen-lockfile && pnpm run check && pnpm run build
+
 # Format the code
 format:
     cargo fmt

@@ -1,0 +1,21 @@
+<header class="topbar">
+  <button class="menu-btn" type="button" aria-label="open the navigation" aria-controls="sidebar" aria-expanded="false" data-action="menu">
+    <span aria-hidden="true">≡</span>
+  </button>
+  <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+  <a class="brand" href="/">
+    <img class="logo logo-dark" src="/assets/soru-dark.svg" alt="" width="20" height="20">
+    <img class="logo logo-light" src="/assets/soru-light.svg" alt="" width="20" height="20">
+    <span class="prompt-line"><span class="user">soru</span><span class="dim">@</span><span class="host">docs</span><span class="dim">:</span><span class="path">{{ page.url | shellPath }}</span><span class="dim">$</span><span class="cursor" aria-hidden="true"></span></span>
+  </a>
+  <div class="top-actions">
+    <button class="search-btn" type="button" data-action="search" aria-label="search the docs">
+      <span class="dim">search</span><kbd>/</kbd>
+    </button>
+    <button class="icon-btn" type="button" data-action="theme" aria-label="switch between dark and light">
+      <span class="theme-dark">◐ dark</span><span class="theme-light">◑ light</span>
+    </button>
+    <a class="icon-btn hide-sm" href="{{ site.repo }}" target="_blank" rel="noopener">github</a>
+    <span class="version hide-sm">v{{ site.version }}</span>
+  </div>
+</header>

@@ -11,7 +11,7 @@ homepage = "https://github.com/anistark/soru"
 readme = "README.md"
 keywords = ["git", "cli", "push", "monorepo", "no-clone"]
 categories = ["command-line-utilities", "development-tools"]
-exclude = ["plan/", ".github/", "assets/", "AGENTS.md", "CLAUDE.md", "justfile", "action.yml"]
+exclude = ["plan/", ".github/", "assets/", "AGENTS.md", "CLAUDE.md", "justfile", "action.yml", "docs/"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
