@@ -27,3 +27,8 @@ check:
     cargo fmt --check
     cargo clippy --all-targets -- -D warnings
     cargo test
+
+# Publish this version to crates.io from this machine, after the checks (try `just publish --dry-run`)
+[no-exit-message]
+publish *args: check
+    cargo publish --locked "$@"

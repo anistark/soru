@@ -52,8 +52,7 @@ src/target.rs            target parser
 tests/cli.rs             end-to-end tests of the binary against local bare remotes
 tests/common/mod.rs      test helpers (hermetic git, bare remotes, mirrors); also the unit tests' `testutil`
 justfile                 dev commands (`just --list`)
-.github/workflows/       ci.yml (just check on Ubuntu and macOS, MSRV 1.85 build, Windows build),
-                         release.yml (tag v* → cargo publish and a GitHub release)
+.github/workflows/ci.yml just check on Ubuntu and macOS, MSRV 1.85 build, Windows build
 ```
 
 Every git call goes through the `Engine` trait, so another implementation can replace `GitCli` without touching `push.rs`. Keep `main.rs` to CLI wiring.
@@ -67,6 +66,7 @@ just check                    # what CI runs: fmt --check, clippy -D warnings, t
 just test conflict            # tests whose name matches a filter
 just format                   # format the code
 just soru push --dry-run ./some-dir owner/repo@main:some/path   # soru from source, args passed as is
+just publish --dry-run        # checks, then cargo publish; releases happen only this way, by the owner
 ```
 
 CI runs `just check` on Ubuntu and macOS, plus an MSRV (1.85) build and a Windows build. All pass before a change is done.
