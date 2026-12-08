@@ -4,6 +4,8 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
 ### Added
 - `--pr` pushes to a `soru/<path>` branch and opens a pull request (GitHub, GitLab, Gitea/Forgejo) through `gh`, `glab` or `tea`. Re-running updates the same branch and pull request.
 - `--branch <name>` pushes to another branch, starting it from the target branch when it doesn't exist yet. In a tracked folder, a reviewer's changes on that branch are kept.
