@@ -20,7 +20,7 @@ test *args:
 
 # Run the end-to-end tests on the native engine (pass a filter to run some)
 test-native *args:
-    SORU_ENGINE=native cargo test --test cli --test sync --test review --test fidelity {{args}}
+    SORU_ENGINE=native cargo test --test cli --test sync --test review --test fidelity --test json --test mcp {{args}}
 
 # Format the code
 format:
@@ -33,7 +33,24 @@ check:
     cargo test
     just test-native
 
-# Publish this version to crates.io from this machine, after the checks (try `just publish --dry-run`)
+# Publish this version to crates.io from this machine, after the checks, then tag it (try `just publish --dry-run`)
 [no-exit-message]
 publish *args: check
     cargo publish --locked "$@"
+    if [[ " $* " != *" --dry-run "* ]]; then just gh-tag; fi
+
+# Tag this version (v<version> from Cargo.toml) and push the tag to GitHub
+gh-tag:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+    tag="v$version"
+    if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+        echo "$tag already exists"; exit 1
+    fi
+    if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+        echo "commit your changes before tagging $tag"; exit 1
+    fi
+    git tag -a "$tag" -m "soru $version"
+    git push origin "refs/tags/$tag"
+    echo "tagged and pushed $tag"

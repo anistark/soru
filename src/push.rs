@@ -15,7 +15,7 @@ use crate::engine::{
     Change, ChangeKind, CommitSpec, DirTree, EMPTY_TREE, Engine, Fetched, Files, Kind, Oid,
     PushOutcome, Update,
 };
-use crate::exit::{Exit, Failure, Result};
+use crate::exit::{Code, Exit, Failure, Result};
 use crate::lfs::{self, LocalObject};
 use crate::plan::{self, Counts};
 use crate::state::{self, Config, State};
@@ -29,6 +29,7 @@ pub const MAX_RETRIES: u32 = 3;
 pub const DELETE_CONFIRM_THRESHOLD: usize = 10;
 
 /// How the folder combines with what's already at the target path.
+#[allow(rustdoc::invalid_html_tags)] // `<path>` is also clap's --help text
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Mode {
     /// <path> becomes exactly the folder, deletions included
@@ -73,7 +74,8 @@ pub trait Ui {
     fn confirm(&mut self, question: &str) -> Option<bool>;
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "status", rename_all = "kebab-case")]
 pub enum Status {
     Pushed { commit: Oid },
     UpToDate,
@@ -81,8 +83,9 @@ pub enum Status {
 }
 
 /// What happened, for the summary.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Report {
+    #[serde(flatten)]
     pub status: Status,
     pub remote: String,
     pub branch: String,
@@ -143,8 +146,8 @@ pub fn run<E: Engine>(engine: &mut E, req: &Request<'_>, ui: &mut dyn Ui) -> Res
     note_outer_attributes(engine, &fetched.tip, path, ui)?;
     let up = look(engine, fetched.tip, path)?;
     if let (Mode::Add, Some(entry)) = (req.mode, &up.current) {
-        return Err(Failure::new(
-            Exit::Conflict,
+        return Err(Failure::coded(
+            Code::PathExists,
             format!(
                 "{path} already exists on {dest} (a {}), and --mode add never overwrites",
                 entry.kind.noun()
@@ -327,13 +330,21 @@ impl Context<'_> {
         )
         .with_details(why)
         .with_hint(hint)
+        .with_code(if protected {
+            Code::ProtectedBranch
+        } else {
+            Code::Refused
+        })
     }
 
     fn gave_up(&self) -> Failure {
-        Failure::error(format!(
-            "{} kept moving; gave up after {MAX_RETRIES} retries",
-            self.branch
-        ))
+        Failure::coded(
+            Code::GaveUp,
+            format!(
+                "{} kept moving; gave up after {MAX_RETRIES} retries",
+                self.branch
+            ),
+        )
         .with_hint("nothing was pushed; try again")
     }
 }
@@ -358,12 +369,14 @@ fn hash_folder<E: Engine>(engine: &mut E, dir: &Path, ui: &mut dyn Ui) -> Result
         ));
     }
     if tree.oid.as_str() == EMPTY_TREE {
-        return Err(
-            Failure::error(format!("{} has no files to push", dir.display())).with_hint(
-                "Git can't store an empty folder; check that .gitignore and .soruignore don't \
+        return Err(Failure::coded(
+            Code::EmptyFolder,
+            format!("{} has no files to push", dir.display()),
+        )
+        .with_hint(
+            "Git can't store an empty folder; check that .gitignore and .soruignore don't \
                  exclude everything",
-            ),
-        );
+        ));
     }
     Ok(tree)
 }
@@ -591,8 +604,8 @@ fn tracked<E: Engine>(
     let req = ctx.req;
     let open = unresolved(req.dir, state);
     if !open.is_empty() {
-        return Err(Failure::new(
-            Exit::Conflict,
+        return Err(Failure::coded(
+            Code::Unresolved,
             "resolve the conflicts from your last pull before pushing",
         )
         .with_details(open)
@@ -657,10 +670,13 @@ fn tracked<E: Engine>(
         }
         let tree = engine.build_tree(up.tree.as_ref(), &decision.send)?;
         if tree.as_str() == EMPTY_TREE {
-            return Err(Failure::error(format!(
-                "this push would leave {} empty, and Git can't store an empty folder",
-                ctx.path
-            ))
+            return Err(Failure::coded(
+                Code::EmptyFolder,
+                format!(
+                    "this push would leave {} empty, and Git can't store an empty folder",
+                    ctx.path
+                ),
+            )
             .with_hint("keep at least one file in the folder"));
         }
         let commit = ctx.commit(engine, &up.tip, &tree)?;
@@ -745,10 +761,14 @@ fn confirm_deletes(changes: &[Change], branch: &str, path: &str, ui: &mut dyn Ui
     );
     match ui.confirm(&question) {
         Some(true) => Ok(()),
-        Some(false) => Err(Failure::error("cancelled; nothing was pushed")),
-        None => Err(Failure::error(format!(
-            "refusing to delete {n} files from {branch}:{path} without confirmation"
-        ))
+        Some(false) => Err(Failure::coded(
+            Code::Cancelled,
+            "cancelled; nothing was pushed",
+        )),
+        None => Err(Failure::coded(
+            Code::DeleteRefused,
+            format!("refusing to delete {n} files from {branch}:{path} without confirmation"),
+        )
         .with_details(preview)
         .with_hint("review the changes with --dry-run, then pass -y to confirm")),
     }

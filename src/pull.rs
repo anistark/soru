@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::engine::{Change, ChangeKind, Engine, Files, Kind, Oid};
-use crate::exit::{Failure, Result};
+use crate::exit::{Code, Failure, Result};
 use crate::lfs::{self, Pointer};
 use crate::push::{Ui, unresolved};
 use crate::state::{self, Config, State};
@@ -26,7 +26,7 @@ pub struct Request<'a> {
     pub state: Option<&'a State>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Report {
     pub remote: String,
     pub branch: String,
@@ -42,6 +42,7 @@ pub struct Report {
     /// Left for the user: conflict markers in the file, or upstream's copy in `.soru/theirs/`.
     pub conflicts: Vec<String>,
     /// Changed on both sides and left alone (no `--merge`), with how.
+    #[serde(serialize_with = "crate::exit::serialize_notes")]
     pub unmerged: Vec<(String, &'static str)>,
     /// You changed it, they deleted it: kept yours.
     pub kept: Vec<String>,
@@ -51,6 +52,52 @@ pub struct Report {
     pub skipped: Vec<String>,
     /// Local changes that are still to push.
     pub to_push: usize,
+}
+
+impl Report {
+    /// What's left for the user after the pull, as a failure: files changed on both sides and
+    /// left alone (exit 3, `unmerged`), or conflicts to resolve before pushing (exit 3,
+    /// `unresolved`). `None` when the folder is clean.
+    pub fn problem(&self) -> Option<Failure> {
+        if !self.unmerged.is_empty() {
+            return Some(
+                Failure::coded(
+                    Code::Unmerged,
+                    format!(
+                        "left {} alone: changed on both sides",
+                        crate::plan::files(self.unmerged.len())
+                    ),
+                )
+                .with_details(
+                    self.unmerged
+                        .iter()
+                        .map(|(p, how)| format!("{}  ({how})", crate::plan::join(&self.path, p))),
+                )
+                .with_hint("run `soru pull --merge` to merge them"),
+            );
+        }
+        if !self.conflicts.is_empty() {
+            return Some(
+                Failure::coded(
+                    Code::Unresolved,
+                    format!(
+                        "{} to resolve before you push",
+                        crate::plan::files(self.conflicts.len())
+                    ),
+                )
+                .with_details(
+                    self.conflicts
+                        .iter()
+                        .map(|p| crate::plan::join(&self.path, p)),
+                )
+                .with_hint(
+                    "edit out the conflict markers; for a binary file, upstream's copy is in \
+                     .soru/theirs/<path>: decide, then delete it",
+                ),
+            );
+        }
+        None
+    }
 }
 
 pub fn run<E: Engine>(engine: &mut E, req: &Request<'_>, ui: &mut dyn Ui) -> Result<Report> {
@@ -73,14 +120,17 @@ pub fn run<E: Engine>(engine: &mut E, req: &Request<'_>, ui: &mut dyn Ui) -> Res
     let upstream = match engine.entry(&tip, path)? {
         Some(e) if e.kind == Kind::Tree => engine.tree_files(&e.oid)?,
         Some(e) => {
-            return Err(Failure::error(format!(
-                "{path} is a {} on {branch}, not a folder",
-                e.kind.noun()
-            )));
+            return Err(Failure::coded(
+                Code::PathNotFolder,
+                format!("{path} is a {} on {branch}, not a folder", e.kind.noun()),
+            ));
         }
         None => {
-            return Err(Failure::error(format!("{path} doesn't exist on {branch}"))
-                .with_hint("check the path; `soru push` creates it"));
+            return Err(Failure::coded(
+                Code::MissingPath,
+                format!("{path} doesn't exist on {branch}"),
+            )
+            .with_hint("check the path; `soru push` creates it"));
         }
     };
 
@@ -131,10 +181,10 @@ fn fresh<E: Engine>(
     ui: &mut dyn Ui,
 ) -> Result<Files> {
     if is_non_empty(dir)? {
-        return Err(Failure::usage(format!(
-            "{} isn't empty, and soru doesn't track it",
-            dir.display()
-        ))
+        return Err(Failure::coded(
+            Code::NotEmpty,
+            format!("{} isn't empty, and soru doesn't track it", dir.display()),
+        )
         .with_hint("pull into a new or empty folder"));
     }
     fs::create_dir_all(dir)
@@ -424,11 +474,14 @@ fn inside(dir: &Path, path: &str) -> Result<PathBuf> {
         let is_link = fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink());
         if is_link {
             let link = parts[..=i].join("/");
-            return Err(Failure::error(format!(
-                "won't write {path}: {link} in {} is a symbolic link, and writing through it \
+            return Err(Failure::coded(
+                Code::Symlink,
+                format!(
+                    "won't write {path}: {link} in {} is a symbolic link, and writing through it \
                  could change files outside the folder",
-                dir.display()
-            ))
+                    dir.display()
+                ),
+            )
             .with_hint(format!(
                 "replace {link} with a real folder, or add {link}/ to .soruignore"
             )));

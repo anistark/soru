@@ -14,13 +14,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::exit::{Failure, Result};
+use crate::exit::{Code, Failure, Result};
 
 /// A remote whose objects use SHA-256 ids.
 pub fn sha256_unsupported(remote: &str) -> Failure {
-    Failure::error(format!(
-        "{remote} is a SHA-256 repository, which soru doesn't support yet"
-    ))
+    Failure::coded(
+        Code::Sha256Unsupported,
+        format!("{remote} is a SHA-256 repository, which soru doesn't support yet"),
+    )
     .with_hint("push to it with git for now")
 }
 
@@ -109,6 +110,15 @@ impl Oid {
     }
 }
 
+impl serde::Serialize for Oid {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
 impl fmt::Display for Oid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -116,11 +126,14 @@ impl fmt::Display for Oid {
 }
 
 /// What a tree entry points to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Kind {
+    #[serde(rename = "file")]
     Blob,
+    #[serde(rename = "folder")]
     Tree,
     /// A submodule (gitlink).
+    #[serde(rename = "submodule")]
     Commit,
 }
 
@@ -170,7 +183,8 @@ pub type Files = BTreeMap<String, Entry>;
 /// A file update for [`Engine::build_tree`]: `None` removes the path.
 pub type Update = (String, Option<Entry>);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ChangeKind {
     Added,
     Modified,
@@ -188,7 +202,7 @@ impl ChangeKind {
 }
 
 /// A file that differs between two trees.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Change {
     pub kind: ChangeKind,
     pub path: String,

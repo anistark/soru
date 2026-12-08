@@ -16,7 +16,7 @@ use gix::protocol::transport::{Protocol, Service};
 use gix::protocol::{Command, Handshake};
 
 use super::auth::Auth;
-use crate::exit::{Exit, Failure, Result};
+use crate::exit::{Code, Failure, Result};
 
 /// A reference as `ls-refs` lists it.
 pub struct RemoteRef {
@@ -39,7 +39,8 @@ fn connect_to(remote: &str, version: Protocol) -> Result<Box<dyn Transport + Sen
         ..Default::default()
     };
     connect::connect(remote, options).map_err(|e| {
-        Failure::error(format!("couldn't connect to {remote}")).with_details(chain(&e))
+        Failure::coded(Code::Network, format!("couldn't connect to {remote}"))
+            .with_details(chain(&e))
     })
 }
 
@@ -48,23 +49,21 @@ fn connect_to(remote: &str, version: Protocol) -> Result<Box<dyn Transport + Sen
 fn remote_failure(remote: &str, what: &str, e: &dyn std::error::Error) -> Failure {
     let lines = chain(e);
     if lines.iter().any(|l| l.contains("in clear text over http")) {
-        return Failure::usage(format!(
-            "{remote} wants a password, and soru won't send a token over plain http"
-        ))
+        return Failure::coded(
+            Code::InsecureHttp,
+            format!("{remote} wants a password, and soru won't send a token over plain http"),
+        )
         .with_hint("use the https:// or SSH address of the repository");
     }
     if crate::engine::git_cli::is_refusal(&lines.join("\n")) || mentions_auth(&lines) {
-        Failure::new(
-            Exit::Rejected,
-            format!("{remote} refused to let soru {what}"),
-        )
-        .with_details(lines)
-        .with_hint(
-            "check that the repository exists and that you can push to it: set SORU_TOKEN (or \
+        Failure::coded(Code::Auth, format!("{remote} refused to let soru {what}"))
+            .with_details(lines)
+            .with_hint(
+                "check that the repository exists and that you can push to it: set SORU_TOKEN (or \
              the host's token variable), log in with gh or glab, or use an SSH remote",
-        )
+            )
     } else {
-        Failure::error(format!("couldn't {what} from {remote}"))
+        Failure::coded(Code::Network, format!("couldn't {what} from {remote}"))
             .with_details(lines)
             .with_hint("check the remote URL and your network connection")
     }
@@ -116,9 +115,10 @@ impl Upload {
             return Err(crate::engine::sha256_unsupported(remote));
         }
         if handshake.server_protocol_version != Protocol::V2 {
-            return Err(Failure::error(format!(
-                "{remote} doesn't speak Git protocol v2, which the native engine needs"
-            ))
+            return Err(Failure::coded(
+                Code::UnsupportedServer,
+                format!("{remote} doesn't speak Git protocol v2, which the native engine needs"),
+            )
             .with_hint("use --engine git for this remote"));
         }
         Ok(Self {
@@ -286,9 +286,10 @@ pub fn push(remote: &str, req: &PushRequest<'_>) -> Result<PushReport> {
     }
     let caps = &handshake.capabilities;
     if !caps.contains("report-status") {
-        return Err(Failure::error(format!(
-            "{remote} doesn't report push results, which the native engine needs"
-        ))
+        return Err(Failure::coded(
+            Code::UnsupportedServer,
+            format!("{remote} doesn't report push results, which the native engine needs"),
+        )
         .with_hint("use --engine git for this remote"));
     }
     let sideband = caps.contains("side-band-64k");

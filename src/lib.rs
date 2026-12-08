@@ -1,0 +1,503 @@
+//! soru pushes a local folder into a Git repository at an exact path, without cloning the
+//! repository, and pulls one folder back down the same way.
+//!
+//! This is the library behind the `soru` command. The command is a thin layer over
+//! [`push()`], [`pull()`] and [`status()`]: each takes options and a [`Ui`] (where progress goes,
+//! and how questions are answered) and returns a report, or a [`Failure`] with a stable
+//! [`Code`] and exit code.
+//!
+//! ```no_run
+//! use soru::{PushOptions, Quiet};
+//!
+//! let mut options = PushOptions::new("./site");
+//! options.target = Some("anistark/soru@main:docs".parse().expect("a valid target"));
+//! options.message = Some("docs: publish".into());
+//! match soru::push(&options, &mut Quiet) {
+//!     Ok(pushed) => println!("{:?}", pushed.report.status),
+//!     Err(failure) => eprintln!("{} ({})", failure.message, failure.code),
+//! }
+//! ```
+//!
+//! [`Quiet`] never asks, so a replace-mode push that would delete more than 10 files needs
+//! `yes: true`.
+
+mod case;
+pub mod engine;
+pub mod exit;
+pub mod forge;
+mod lfs;
+pub mod mcp;
+pub mod output;
+mod plan;
+pub mod pull;
+pub mod push;
+pub mod state;
+pub mod status;
+mod sync;
+pub mod target;
+
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod testutil;
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use crate::engine::Engine;
+use crate::engine::git_cli::{self, GitCli};
+use crate::engine::native::Native;
+pub use crate::exit::{Code, Exit, Failure, Result};
+pub use crate::push::{Mode, Quiet, Ui};
+use crate::state::State;
+pub use crate::target::Target;
+
+/// Which Git implementation does the work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, clap::ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum EngineKind {
+    /// The system `git` (2.34 or newer).
+    Git,
+    /// Built in, on gitoxide: no git needed for push, pull and status.
+    Native,
+}
+
+impl EngineKind {
+    /// The engine `SORU_ENGINE` names, if it's set.
+    pub fn from_env() -> Result<Option<Self>> {
+        match std::env::var("SORU_ENGINE").unwrap_or_default().trim() {
+            "" => Ok(None),
+            "git" => Ok(Some(Self::Git)),
+            "native" => Ok(Some(Self::Native)),
+            other => Err(Failure::usage(format!(
+                "SORU_ENGINE is `{other}`, but it can only be `git` or `native`"
+            ))),
+        }
+    }
+}
+
+/// Open an engine for `remote`: `kind`, else `SORU_ENGINE`, else git.
+pub fn open_engine(kind: Option<EngineKind>, remote: &str) -> Result<Box<dyn Engine>> {
+    let kind = match kind {
+        Some(kind) => kind,
+        None => EngineKind::from_env()?.unwrap_or(EngineKind::Git),
+    };
+    Ok(match kind {
+        EngineKind::Git => {
+            git_cli::check_version()?;
+            Box::new(GitCli::new(remote)?)
+        }
+        EngineKind::Native => Box::new(Native::new(remote)?),
+    })
+}
+
+/// What [`push()`] does. Start from [`PushOptions::new`].
+#[derive(Clone, Debug)]
+pub struct PushOptions {
+    /// The local folder.
+    pub dir: PathBuf,
+    /// Where it goes; `None` uses the folder's saved target.
+    pub target: Option<Target>,
+    pub mode: Mode,
+    /// Commit message; default `soru: update <path>`.
+    pub message: Option<String>,
+    /// `Name <email>`; default the git identity.
+    pub author: Option<String>,
+    /// Plan only: fetch, compare, report, push nothing.
+    pub dry_run: bool,
+    /// Don't ask before deleting more than 10 files (replace mode).
+    pub yes: bool,
+    /// Push to this branch instead (starting it from the target branch).
+    pub branch: Option<String>,
+    /// Push to `branch` (or `soru/<path>`) and open a pull request.
+    pub pr: bool,
+    /// Sign the commit (`Some(true)`), don't (`Some(false)`), or follow `commit.gpgsign`.
+    pub sign: Option<bool>,
+    /// Add `Signed-off-by:` for the committer.
+    pub signoff: bool,
+    /// `Name <email>` for `Co-authored-by:` trailers.
+    pub co_authors: Vec<String>,
+    /// Push options for the server (`git push -o`).
+    pub push_options: Vec<String>,
+    /// `None`: `SORU_ENGINE`, else git.
+    pub engine: Option<EngineKind>,
+}
+
+impl PushOptions {
+    /// Push `dir` to its saved target, in replace mode, with every other option off.
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            dir: dir.into(),
+            target: None,
+            mode: Mode::Replace,
+            message: None,
+            author: None,
+            dry_run: false,
+            yes: false,
+            branch: None,
+            pr: false,
+            sign: None,
+            signoff: false,
+            co_authors: Vec::new(),
+            push_options: Vec::new(),
+            engine: None,
+        }
+    }
+}
+
+/// What a push did, and the pull request it opened (with `pr`).
+#[derive(Debug, Serialize)]
+pub struct Pushed {
+    #[serde(flatten)]
+    pub report: push::Report,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<PullRequest>,
+}
+
+impl Pushed {
+    /// A failure after the push itself worked (the pull request couldn't be opened).
+    pub fn problem(&self) -> Option<&Failure> {
+        match &self.pull_request {
+            Some(PullRequest {
+                outcome: PrOutcome::Failed(failure),
+                ..
+            }) => Some(failure),
+            _ => None,
+        }
+    }
+}
+
+/// The pull (or merge) request of a `pr` push.
+#[derive(Debug, Serialize)]
+pub struct PullRequest {
+    /// "pull request" or "merge request".
+    pub noun: &'static str,
+    pub from: String,
+    pub into: String,
+    #[serde(flatten)]
+    pub outcome: PrOutcome,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum PrOutcome {
+    /// A dry run: this is what would be opened.
+    WouldOpen,
+    /// The branch didn't change and the target already has everything.
+    NotNeeded,
+    Opened {
+        url: Option<String>,
+    },
+    AlreadyOpen {
+        url: Option<String>,
+    },
+    /// Pushed, but the request couldn't be opened.
+    Failed(#[serde(serialize_with = "exit::serialize_failure")] Failure),
+}
+
+/// Push a folder. See [`PushOptions`].
+pub fn push(opts: &PushOptions, ui: &mut dyn Ui) -> Result<Pushed> {
+    let dir = &opts.dir;
+    if !dir.is_dir() {
+        return Err(not_a_folder(dir));
+    }
+    let author = opts.author.as_deref().map(str::trim);
+    let co_authors: Vec<String> = opts
+        .co_authors
+        .iter()
+        .map(|c| c.trim().to_string())
+        .collect();
+    for (flag, who) in author
+        .map(|a| ("--author", a))
+        .into_iter()
+        .chain(co_authors.iter().map(|c| ("--co-author", c.as_str())))
+    {
+        if !is_name_and_email(who) {
+            return Err(Failure::usage(format!(
+                "{flag} `{who}` should look like \"Name <email>\""
+            )));
+        }
+    }
+    let Resolved {
+        target,
+        state,
+        elsewhere,
+    } = resolve(dir, opts.target.clone())?;
+    if let Some(saved) = &elsewhere {
+        ui.info(&format!(
+            "{} tracks {saved}; pushing to {target} without changing that",
+            dir.display()
+        ));
+    }
+    let repo = if opts.pr {
+        Some(forge::detect(&target.remote).ok_or_else(|| {
+            Failure::coded(
+                Code::UnknownForge,
+                format!(
+                    "--pr works with GitHub, GitLab and Forgejo/Gitea, and soru can't tell \
+                     which {} is",
+                    target.remote
+                ),
+            )
+            .with_hint("set SORU_FORGE=github, gitlab or forgejo for a self-hosted instance")
+        })?)
+    } else {
+        None
+    };
+    let review = opts
+        .branch
+        .clone()
+        .or_else(|| opts.pr.then(|| forge::review_branch(&target.path)));
+    let mut engine = open_engine(opts.engine, &target.remote)?;
+    let request = push::Request {
+        dir,
+        target: &target,
+        mode: opts.mode,
+        message: opts.message.as_deref(),
+        author,
+        dry_run: opts.dry_run,
+        yes: opts.yes,
+        state: state.as_ref(),
+        record: elsewhere.is_none(),
+        branch: review.as_deref(),
+        push_options: &opts.push_options,
+        sign: opts.sign,
+        signoff: opts.signoff,
+        co_authors: &co_authors,
+    };
+    let report = push::run(&mut engine, &request, ui)?;
+    let pull_request = repo.map(|repo| open_pr(&repo, opts.message.as_deref(), &report));
+    Ok(Pushed {
+        report,
+        pull_request,
+    })
+}
+
+/// After a `pr` push: open the pull request, or find the one that's open.
+fn open_pr(repo: &forge::Repo, message: Option<&str>, report: &push::Report) -> PullRequest {
+    let noun = repo.forge.noun();
+    let into = report.into.clone().unwrap_or_else(|| report.branch.clone());
+    let request = |outcome| PullRequest {
+        noun,
+        from: report.branch.clone(),
+        into: into.clone(),
+        outcome,
+    };
+    if report.status == push::Status::DryRun {
+        return request(PrOutcome::WouldOpen);
+    }
+    if !report.branch_exists {
+        return request(PrOutcome::NotNeeded);
+    }
+    let default_title = format!("soru: update {}", report.path);
+    let title = message
+        .and_then(|m| m.lines().next())
+        .unwrap_or(&default_title);
+    let mut body: Vec<String> = report
+        .changes
+        .iter()
+        .take(30)
+        .map(|c| {
+            format!(
+                "- `{}` {}",
+                plan::join(&report.path, &c.path),
+                c.kind.letter()
+            )
+        })
+        .collect();
+    if report.changes.len() > 30 {
+        body.push(format!("- … and {} more", report.changes.len() - 30));
+    }
+    let body = if body.is_empty() {
+        format!("Updates `{}`.", report.path)
+    } else {
+        format!("Updates `{}`:\n\n{}", report.path, body.join("\n"))
+    };
+    let pr = forge::PullRequest {
+        head: &report.branch,
+        base: &into,
+        title,
+        body: &body,
+    };
+    request(match forge::open(repo, &pr) {
+        Ok(forge::Opened::Created(url)) => PrOutcome::Opened { url },
+        Ok(forge::Opened::AlreadyOpen(url)) => PrOutcome::AlreadyOpen { url },
+        Err(failure) => {
+            let mut failure = Failure::coded(
+                Code::PrFailed,
+                format!(
+                    "pushed to {}, but couldn't open the {noun}: {}",
+                    report.branch, failure.message
+                ),
+            )
+            .with_details(failure.details);
+            let mut hint = failure_hint(failure.hint.take());
+            if let Some(link) = repo.compare_link(&into, &report.branch) {
+                hint = format!(
+                    "{hint}{}open it yourself: {link}",
+                    if hint.is_empty() { "" } else { "; or " }
+                );
+            }
+            if !hint.is_empty() {
+                failure.hint = Some(hint);
+            }
+            PrOutcome::Failed(failure)
+        }
+    })
+}
+
+fn failure_hint(hint: Option<String>) -> String {
+    hint.unwrap_or_default()
+}
+
+/// What [`pull()`] does.
+#[derive(Clone, Debug, Default)]
+pub struct PullOptions {
+    /// Where from; `None` uses the folder's saved target.
+    pub target: Option<Target>,
+    /// Where to; default: the current folder when it tracks `target`, else the path's last
+    /// segment.
+    pub dir: Option<PathBuf>,
+    /// Merge files changed on both sides.
+    pub merge: bool,
+    /// `None`: `SORU_ENGINE`, else git.
+    pub engine: Option<EngineKind>,
+}
+
+/// Download a folder, or bring upstream's changes into a tracked one. The report may hold
+/// files left in conflict: see [`pull::Report::problem`].
+pub fn pull(opts: &PullOptions, ui: &mut dyn Ui) -> Result<pull::Report> {
+    let given = opts.target.clone();
+    let dir = match (&opts.dir, &given) {
+        (Some(d), _) => d.clone(),
+        (None, Some(t)) if state::load_config(Path::new("."))?.is_some_and(|c| c.matches(t)) => {
+            PathBuf::from(".")
+        }
+        (None, Some(t)) => pull::default_dir(t),
+        (None, None) => PathBuf::from("."),
+    };
+    let (target, state) = if dir.is_dir() {
+        let r = resolve(&dir, given)?;
+        if let Some(saved) = &r.elsewhere {
+            return Err(tracks_elsewhere(&dir, saved, &r.target));
+        }
+        (r.target, r.state)
+    } else {
+        match given {
+            Some(t) => (t, None),
+            None => return Err(not_a_folder(&dir)),
+        }
+    };
+    let mut engine = open_engine(opts.engine, &target.remote)?;
+    let request = pull::Request {
+        dir: &dir,
+        target: &target,
+        merge: opts.merge,
+        state: state.as_ref(),
+    };
+    pull::run(&mut engine, &request, ui)
+}
+
+/// What [`status()`] looks at.
+#[derive(Clone, Debug)]
+pub struct StatusOptions {
+    pub dir: PathBuf,
+    /// `None`: `SORU_ENGINE`, else git.
+    pub engine: Option<EngineKind>,
+}
+
+/// What a push would send, what a pull would bring, and what conflicts, for a folder with a
+/// saved target. Downloads no file contents.
+pub fn status(opts: &StatusOptions, ui: &mut dyn Ui) -> Result<status::Report> {
+    let dir = &opts.dir;
+    if !dir.is_dir() {
+        return Err(not_a_folder(dir));
+    }
+    let Resolved { target, state, .. } = resolve(dir, None)?;
+    let mut engine = open_engine(opts.engine, &target.remote)?;
+    status::run(&mut engine, dir, &target, state.as_ref(), ui)
+}
+
+fn not_a_folder(dir: &Path) -> Failure {
+    Failure::coded(
+        Code::NotAFolder,
+        format!("{} isn't a folder", dir.display()),
+    )
+}
+
+/// Where a command goes, and the folder's state for it.
+struct Resolved {
+    target: Target,
+    state: Option<State>,
+    /// The folder tracks somewhere else than the target given (its saved target).
+    elsewhere: Option<Target>,
+}
+
+/// The folder's target and state, from the arguments, the saved config, or both.
+fn resolve(dir: &Path, given: Option<Target>) -> Result<Resolved> {
+    let config = state::load_config(dir)?;
+    let tracked = match &config {
+        Some(_) => state::load_state(dir)?,
+        None => None,
+    };
+    let resolved = |target, state, elsewhere| Resolved {
+        target,
+        state,
+        elsewhere,
+    };
+    match (given, config) {
+        (Some(t), Some(c)) if c.matches(&t) => Ok(resolved(c.target(), tracked, None)),
+        (Some(t), Some(c)) => Ok(resolved(t, None, Some(c.target()))),
+        (Some(t), None) => Ok(resolved(t, None, None)),
+        (None, Some(c)) => Ok(resolved(c.target(), tracked, None)),
+        (None, None) => Err(Failure::coded(
+            Code::NoTarget,
+            format!("{} has no saved target", dir.display()),
+        )
+        .with_hint(
+            "pass <remote>[@<branch>]:<path>, or run this in a folder soru has pushed or pulled",
+        )),
+    }
+}
+
+fn tracks_elsewhere(dir: &Path, saved: &Target, given: &Target) -> Failure {
+    Failure::coded(
+        Code::TracksElsewhere,
+        format!("{} tracks {saved}, not {given}", dir.display()),
+    )
+    .with_hint(format!(
+        "leave out the target to use the saved one, or delete {}/.soru to track the new place",
+        dir.display()
+    ))
+}
+
+/// `Name <email>`: a name, then one `<…>` at the end.
+fn is_name_and_email(s: &str) -> bool {
+    let Some((name, rest)) = s.split_once('<') else {
+        return false;
+    };
+    let Some(email) = rest.strip_suffix('>') else {
+        return false;
+    };
+    !name.trim().is_empty()
+        && !email.trim().is_empty()
+        && !name.contains('>')
+        && !email.contains(['<', '>'])
+        && !s.contains(['\n', '\r'])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn author_format() {
+        assert!(is_name_and_email("Ani <ani@example.com>"));
+        assert!(is_name_and_email("CI Bot <ci@example.com>"));
+        assert!(!is_name_and_email("ani@example.com"));
+        assert!(!is_name_and_email("<ani@example.com>"));
+        assert!(!is_name_and_email("Ani <>"));
+        assert!(!is_name_and_email("Ani <a@b> extra"));
+        assert!(!is_name_and_email("Ani <a<b@c>"));
+    }
+}

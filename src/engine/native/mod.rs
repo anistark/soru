@@ -30,7 +30,7 @@ use super::{
     Change, ChangeKind, CommitSpec, DirTree, Engine, Entry, Fetched, Files, Kind, Oid, PushOutcome,
     Scratch, Update, git_cli,
 };
-use crate::exit::{Failure, Result};
+use crate::exit::{Code, Failure, Result};
 
 const SHA1: gix::hash::Kind = gix::hash::Kind::Sha1;
 
@@ -338,9 +338,10 @@ impl Native {
             .output()
             .is_ok_and(|o| o.status.success());
         if !found {
-            return Err(Failure::error(format!(
-                "soru needs git to {what}, and git isn't installed"
-            ))
+            return Err(Failure::coded(
+                Code::GitMissing,
+                format!("soru needs git to {what}, and git isn't installed"),
+            )
             .with_hint("install git, or use --engine native without --merge and --sign"));
         }
         let mut cmd = Command::new("git");
@@ -352,7 +353,7 @@ impl Native {
     /// The committer from the environment and git config, with the time.
     fn committer(&self) -> Result<gix::actor::Signature> {
         let missing = || {
-            Failure::error("soru doesn't know who you are").with_hint(
+            Failure::coded(Code::Identity, "soru doesn't know who you are").with_hint(
                 "set it with `git config --global user.name \"Your Name\"` and \
                  `git config --global user.email you@example.com`",
             )
@@ -430,10 +431,10 @@ impl Engine for Native {
             .and_then(|r| r.symref.as_deref()?.strip_prefix("refs/heads/"))
             .map(String::from)
             .ok_or_else(|| {
-                Failure::error(format!(
-                    "couldn't find the default branch of {}",
-                    self.remote
-                ))
+                Failure::coded(
+                    Code::MissingBranch,
+                    format!("couldn't find the default branch of {}", self.remote),
+                )
                 .with_hint(
                     "the repository may be empty; otherwise name the branch: \
                      <remote>@<branch>:<path>",
@@ -443,10 +444,10 @@ impl Engine for Native {
 
     fn fetch_tip(&mut self, branch: &str) -> Result<Fetched> {
         self.branch_tip(branch)?.ok_or_else(|| {
-            Failure::error(format!(
-                "branch `{branch}` doesn't exist on {}",
-                self.remote
-            ))
+            Failure::coded(
+                Code::MissingBranch,
+                format!("branch `{branch}` doesn't exist on {}", self.remote),
+            )
             .with_hint("check the name, or leave out @<branch> to use the default branch")
         })
     }

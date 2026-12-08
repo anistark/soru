@@ -24,10 +24,199 @@ impl From<Exit> for ExitCode {
     }
 }
 
-/// Something that stops a push: what happened, the lines that explain it, and what to do next.
+/// What went wrong, for programs: a stable, kebab-case name (`--json`, the library, MCP).
+/// Each code belongs to one exit code. New codes may be added; existing ones keep their name
+/// and exit code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Code {
+    // exit 1
+    /// Anything unexpected without a more specific code.
+    Error,
+    /// The remote couldn't be reached or answered unexpectedly.
+    Network,
+    /// git isn't installed, or is too old (git engine; `--merge` and `--sign` on native).
+    GitMissing,
+    /// No committer identity (`user.name` / `user.email`).
+    Identity,
+    /// The branch doesn't exist on the remote, or the remote has no default branch.
+    MissingBranch,
+    /// The path doesn't exist on the branch (pull).
+    MissingPath,
+    /// The path is a file or submodule upstream, not a folder (pull).
+    PathNotFolder,
+    /// The branch kept moving; soru gave up retrying.
+    GaveUp,
+    /// The user answered no at a prompt.
+    Cancelled,
+    /// Replace mode would delete many files and nobody confirmed (no TTY, no `-y`).
+    DeleteRefused,
+    /// Nothing to push: the folder (or the result) would be empty.
+    EmptyFolder,
+    /// `.soru/` can't be read or is from a newer soru.
+    State,
+    /// Signing the commit failed.
+    SignFailed,
+    /// Pushed, but the pull request couldn't be opened.
+    PrFailed,
+    /// A Git LFS transfer failed.
+    Lfs,
+    /// A pull would write through a symlink.
+    Symlink,
+    /// The repository uses SHA-256 object ids.
+    Sha256Unsupported,
+    /// The server lacks something the native engine needs (protocol v2, report-status).
+    UnsupportedServer,
+    // exit 2
+    /// Bad arguments.
+    Usage,
+    /// The target doesn't parse.
+    InvalidTarget,
+    /// No target given and none saved for the folder.
+    NoTarget,
+    /// The local folder doesn't exist or isn't a folder.
+    NotAFolder,
+    /// A first pull into a folder that isn't empty.
+    NotEmpty,
+    /// The folder tracks a different target than the one given (pull).
+    TracksElsewhere,
+    /// `--pr` on a host soru can't identify.
+    UnknownForge,
+    /// A token would have to go over plain `http://`.
+    InsecureHttp,
+    // exit 3
+    /// Changed on both sides; nothing was pushed.
+    Conflict,
+    /// Conflicts from the last pull are still unresolved.
+    Unresolved,
+    /// A pull left files changed on both sides alone (run `pull --merge`).
+    Unmerged,
+    /// The path already exists (`--mode add`).
+    PathExists,
+    // exit 4
+    /// The host refused the push.
+    Refused,
+    /// The host refused the credentials, or there were none.
+    Auth,
+    /// The branch is protected; push with `--pr` instead.
+    ProtectedBranch,
+}
+
+impl Code {
+    /// The stable name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Network => "network",
+            Self::GitMissing => "git-missing",
+            Self::Identity => "identity",
+            Self::MissingBranch => "missing-branch",
+            Self::MissingPath => "missing-path",
+            Self::PathNotFolder => "path-not-folder",
+            Self::GaveUp => "gave-up",
+            Self::Cancelled => "cancelled",
+            Self::DeleteRefused => "delete-refused",
+            Self::EmptyFolder => "empty-folder",
+            Self::State => "state",
+            Self::SignFailed => "sign-failed",
+            Self::PrFailed => "pr-failed",
+            Self::Lfs => "lfs",
+            Self::Symlink => "symlink",
+            Self::Sha256Unsupported => "sha256-unsupported",
+            Self::UnsupportedServer => "unsupported-server",
+            Self::Usage => "usage",
+            Self::InvalidTarget => "invalid-target",
+            Self::NoTarget => "no-target",
+            Self::NotAFolder => "not-a-folder",
+            Self::NotEmpty => "not-empty",
+            Self::TracksElsewhere => "tracks-elsewhere",
+            Self::UnknownForge => "unknown-forge",
+            Self::InsecureHttp => "insecure-http",
+            Self::Conflict => "conflict",
+            Self::Unresolved => "unresolved",
+            Self::Unmerged => "unmerged",
+            Self::PathExists => "path-exists",
+            Self::Refused => "refused",
+            Self::Auth => "auth",
+            Self::ProtectedBranch => "protected-branch",
+        }
+    }
+
+    /// The exit code this code goes with.
+    pub fn exit(self) -> Exit {
+        use Code::*;
+        match self {
+            Error | Network | GitMissing | Identity | MissingBranch | MissingPath
+            | PathNotFolder | GaveUp | Cancelled | DeleteRefused | EmptyFolder | State
+            | SignFailed | PrFailed | Lfs | Symlink | Sha256Unsupported | UnsupportedServer => {
+                Exit::Error
+            }
+            Usage | InvalidTarget | NoTarget | NotAFolder | NotEmpty | TracksElsewhere
+            | UnknownForge | InsecureHttp => Exit::Usage,
+            Conflict | Unresolved | Unmerged | PathExists => Exit::Conflict,
+            Refused | Auth | ProtectedBranch => Exit::Rejected,
+        }
+    }
+
+    /// The general code for an exit code.
+    fn generic(exit: Exit) -> Self {
+        match exit {
+            Exit::Ok | Exit::Error => Self::Error,
+            Exit::Usage => Self::Usage,
+            Exit::Conflict => Self::Conflict,
+            Exit::Rejected => Self::Refused,
+        }
+    }
+
+    /// Every code, for docs and tests.
+    pub const ALL: [Code; 33] = [
+        Self::Error,
+        Self::Network,
+        Self::GitMissing,
+        Self::Identity,
+        Self::MissingBranch,
+        Self::MissingPath,
+        Self::PathNotFolder,
+        Self::GaveUp,
+        Self::Cancelled,
+        Self::DeleteRefused,
+        Self::EmptyFolder,
+        Self::State,
+        Self::SignFailed,
+        Self::PrFailed,
+        Self::Lfs,
+        Self::Symlink,
+        Self::Sha256Unsupported,
+        Self::UnsupportedServer,
+        Self::Usage,
+        Self::InvalidTarget,
+        Self::NoTarget,
+        Self::NotAFolder,
+        Self::NotEmpty,
+        Self::TracksElsewhere,
+        Self::UnknownForge,
+        Self::InsecureHttp,
+        Self::Conflict,
+        Self::Unresolved,
+        Self::Unmerged,
+        Self::PathExists,
+        Self::Refused,
+        Self::Auth,
+        Self::ProtectedBranch,
+    ];
+}
+
+impl fmt::Display for Code {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Something that stops a command: what happened, the lines that explain it, and what to do
+/// next.
 #[derive(Debug)]
 pub struct Failure {
     pub exit: Exit,
+    pub code: Code,
     pub message: String,
     pub details: Vec<String>,
     pub hint: Option<String>,
@@ -37,10 +226,23 @@ impl Failure {
     pub fn new(exit: Exit, message: impl Into<String>) -> Self {
         Self {
             exit,
+            code: Code::generic(exit),
             message: message.into(),
             details: Vec::new(),
             hint: None,
         }
+    }
+
+    /// A failure with a specific code (and that code's exit code).
+    pub fn coded(code: Code, message: impl Into<String>) -> Self {
+        Self::new(code.exit(), message).with_code(code)
+    }
+
+    /// Set the code, and the exit code that goes with it.
+    pub fn with_code(mut self, code: Code) -> Self {
+        self.code = code;
+        self.exit = code.exit();
+        self
     }
 
     pub fn error(message: impl Into<String>) -> Self {
@@ -77,6 +279,49 @@ impl fmt::Display for Failure {
 
 pub type Result<T, E = Failure> = std::result::Result<T, E>;
 
+impl Failure {
+    /// The failure as JSON: `{"code", "exit", "message", "details", "hint"}`.
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "code": self.code.as_str(),
+            "exit": self.exit as u8,
+            "message": self.message,
+            "details": self.details,
+            "hint": self.hint,
+        })
+    }
+}
+
+impl serde::Serialize for Failure {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        self.to_json().serialize(serializer)
+    }
+}
+
+/// Serialize a failure where serde wants a function (`serialize_with`).
+pub fn serialize_failure<S: serde::Serializer>(
+    failure: &Failure,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(failure, serializer)
+}
+
+/// `[(path, note)]` as `[{"path", "how"}]`.
+pub fn serialize_notes<S: serde::Serializer>(
+    notes: &[(String, &'static str)],
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    use serde::ser::SerializeSeq;
+    let mut seq = serializer.serialize_seq(Some(notes.len()))?;
+    for (path, how) in notes {
+        seq.serialize_element(&serde_json::json!({"path": path, "how": how}))?;
+    }
+    seq.end()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,6 +335,21 @@ mod tests {
             f.to_string(),
             "soru: conflict\n  M\tdata/a.txt\nhint: pull first"
         );
+    }
+
+    #[test]
+    fn codes_are_unique_kebab_case_and_keep_their_exit() {
+        let names: std::collections::BTreeSet<&str> =
+            Code::ALL.iter().map(|c| c.as_str()).collect();
+        assert_eq!(names.len(), Code::ALL.len());
+        assert!(names.iter().all(|n| {
+            n.chars()
+                .all(|c| c.is_ascii_lowercase() || c == '-' || c.is_ascii_digit())
+        }));
+        let f = Failure::error("x").with_code(Code::ProtectedBranch);
+        assert_eq!(f.exit, Exit::Rejected);
+        assert_eq!(Failure::new(Exit::Conflict, "x").code, Code::Conflict);
+        assert_eq!(Failure::usage("x").code.as_str(), "usage");
     }
 
     #[test]

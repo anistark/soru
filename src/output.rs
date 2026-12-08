@@ -208,6 +208,23 @@ fn replaces_line(kind: Kind, path: &str) -> String {
 
 pub use crate::forge::tree_link;
 
+/// The line about a `--pr` push's pull request (nothing for a failure: that's an error).
+pub fn render_pull_request(pr: &crate::PullRequest) -> String {
+    let noun = pr.noun;
+    let link = |url: &Option<String>| url.clone().unwrap_or_else(|| "(no link given)".into());
+    match &pr.outcome {
+        crate::PrOutcome::WouldOpen => {
+            format!("  would open a {noun} from {} into {}\n", pr.from, pr.into)
+        }
+        crate::PrOutcome::NotNeeded => format!("  no {noun}: {} already has everything\n", pr.into),
+        crate::PrOutcome::Opened { url } => format!("  opened a {noun}: {}\n", link(url)),
+        crate::PrOutcome::AlreadyOpen { url } => {
+            format!("  a {noun} is already open: {}\n", link(url))
+        }
+        crate::PrOutcome::Failed(_) => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

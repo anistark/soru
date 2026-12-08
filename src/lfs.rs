@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::exit::{Exit, Failure, Result};
+use crate::exit::{Code, Exit, Failure, Result};
 
 const VERSION_LINE: &str = "version https://git-lfs.github.com/spec/v1";
 const MEDIA_TYPE: &str = "application/vnd.git-lfs+json";
@@ -211,11 +211,14 @@ pub fn download(
     if let Some(store) = local_store(remote) {
         for (pointer, dests) in &by_oid {
             let mut src = File::open(store_path(&store, &pointer.oid)).map_err(|e| {
-                Failure::error(format!(
-                    "the LFS store at {} doesn't have {} ({e})",
-                    store.display(),
-                    pointer.oid
-                ))
+                Failure::coded(
+                    Code::Lfs,
+                    format!(
+                        "the LFS store at {} doesn't have {} ({e})",
+                        store.display(),
+                        pointer.oid
+                    ),
+                )
             })?;
             write_checked(&mut src, pointer, dests)?;
         }
@@ -232,10 +235,10 @@ pub fn download(
             size: object.size,
         };
         let action = object.actions.and_then(|a| a.download).ok_or_else(|| {
-            Failure::error(format!(
-                "the LFS store offered no download for {}",
-                pointer.oid
-            ))
+            Failure::coded(
+                Code::Lfs,
+                format!("the LFS store offered no download for {}", pointer.oid),
+            )
         })?;
         let Some(dests) = by_oid.get(&pointer) else {
             continue;
@@ -275,10 +278,13 @@ fn write_checked(src: &mut dyn Read, pointer: &Pointer, dests: &[&PathBuf]) -> R
         .to_string();
     if oid != pointer.oid || size != pointer.size {
         let _ = fs::remove_file(&temp);
-        return Err(Failure::error(format!(
-            "the LFS download of {} didn't match its pointer (got {oid}, {size} bytes)",
-            first.display()
-        )));
+        return Err(Failure::coded(
+            Code::Lfs,
+            format!(
+                "the LFS download of {} didn't match its pointer (got {oid}, {size} bytes)",
+                first.display()
+            ),
+        ));
     }
     for dest in dests {
         if let Ok(meta) = fs::metadata(dest) {
@@ -354,10 +360,13 @@ struct BatchObject {
 impl BatchObject {
     fn check(&self) -> Result<()> {
         match &self.error {
-            Some(e) => Err(Failure::error(format!(
-                "the LFS store refused {}: {} ({})",
-                self.oid, e.message, e.code
-            ))),
+            Some(e) => Err(Failure::coded(
+                Code::Lfs,
+                format!(
+                    "the LFS store refused {}: {} ({})",
+                    self.oid, e.message, e.code
+                ),
+            )),
             None => Ok(()),
         }
     }
@@ -433,7 +442,10 @@ impl<'a> Api<'a> {
                 request = request.basic_auth(user, Some(password));
             }
             let response = request.send().map_err(|e| {
-                Failure::error(format!("couldn't reach the LFS store at {url}: {e}"))
+                Failure::coded(
+                    Code::Lfs,
+                    format!("couldn't reach the LFS store at {url}: {e}"),
+                )
             })?;
             let status = response.status();
             let has_auth = self
@@ -442,10 +454,13 @@ impl<'a> Api<'a> {
                 .any(|(k, _)| k.eq_ignore_ascii_case("authorization"));
             if status.as_u16() == 401 && attempt == 0 && !has_auth {
                 if url.starts_with("http://") {
-                    return Err(Failure::usage(format!(
-                        "the LFS store at {url} wants a password, and soru won't send one over \
+                    return Err(Failure::coded(
+                        Code::InsecureHttp,
+                        format!(
+                            "the LFS store at {url} wants a password, and soru won't send one over \
                          plain http"
-                    ))
+                        ),
+                    )
                     .with_hint("use the https:// or SSH address of the repository"));
                 }
                 self.login = (self.credentials)(&self.href)?;
@@ -490,7 +505,7 @@ impl<'a> Api<'a> {
         }
         let response = request
             .send()
-            .map_err(|e| Failure::error(format!("couldn't {what} an LFS file: {e}")))?;
+            .map_err(|e| Failure::coded(Code::Lfs, format!("couldn't {what} an LFS file: {e}")))?;
         if !response.status().is_success() {
             let status = response.status();
             return Err(http_failure(&action.href, status, response));
@@ -527,11 +542,12 @@ fn http_failure(
                 .take(300)
                 .collect()
         });
-    let exit = match status.as_u16() {
-        401 | 403 => Exit::Rejected,
-        _ => Exit::Error,
+    let code = match status.as_u16() {
+        401 | 403 => Code::Auth,
+        _ => Code::Lfs,
     };
-    let mut failure = Failure::new(exit, format!("the LFS store said {status} for {url}"));
+    let exit = code.exit();
+    let mut failure = Failure::coded(code, format!("the LFS store said {status} for {url}"));
     if !detail.is_empty() {
         failure = failure.with_details([detail]);
     }
@@ -574,10 +590,13 @@ fn endpoint(remote: &str, operation: &str) -> Result<(String, Vec<(String, Strin
             }
             Ok((format!("https://{host}/{path}/info/lfs"), Vec::new()))
         }
-        other => Err(Failure::error(format!(
-            "soru can't reach an LFS store for {} remotes",
-            other.as_str()
-        ))),
+        other => Err(Failure::coded(
+            Code::Lfs,
+            format!(
+                "soru can't reach an LFS store for {} remotes",
+                other.as_str()
+            ),
+        )),
     }
 }
 

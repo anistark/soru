@@ -21,7 +21,7 @@ use super::{
     Change, ChangeKind, CommitSpec, DirTree, EMPTY_TREE, Engine, Entry, Fetched, Files, Kind, Oid,
     PushOutcome, Scratch, Update,
 };
-use crate::exit::{Exit, Failure, Result};
+use crate::exit::{Code, Failure, Result};
 
 /// The oldest git soru is tested with.
 pub const MIN_GIT: (u32, u32) = (2, 34);
@@ -54,7 +54,7 @@ const GIT_LOCATION_VARS: &[&str] = &[
 /// Check that git is installed and new enough. Returns its version.
 pub fn check_version() -> Result<(u32, u32, u32)> {
     let out = Command::new("git").arg("--version").output().map_err(|e| {
-        Failure::error(format!("couldn't run git: {e}"))
+        Failure::coded(Code::GitMissing, format!("couldn't run git: {e}"))
             .with_hint("install git (2.34 or newer) and make sure it's on your PATH")
     })?;
     let text = String::from_utf8_lossy(&out.stdout);
@@ -65,10 +65,13 @@ pub fn check_version() -> Result<(u32, u32, u32)> {
         ))
     })?;
     if (version.0, version.1) < MIN_GIT {
-        return Err(Failure::error(format!(
-            "soru needs git {}.{} or newer, found {}.{}.{}",
-            MIN_GIT.0, MIN_GIT.1, version.0, version.1, version.2
-        ))
+        return Err(Failure::coded(
+            Code::GitMissing,
+            format!(
+                "soru needs git {}.{} or newer, found {}.{}.{}",
+                MIN_GIT.0, MIN_GIT.1, version.0, version.1, version.2
+            ),
+        )
         .with_hint("upgrade git"));
     }
     Ok(version)
@@ -175,12 +178,14 @@ impl GitCli {
     fn ident(&self, var: &str) -> Result<String> {
         let out = self.output(self.cmd(&["var", var]), "read your git identity")?;
         if !out.status.success() {
-            return Err(Failure::error("git doesn't know who you are")
-                .with_details(stderr_lines(&out.stderr))
-                .with_hint(
-                    "set it with `git config --global user.name \"Your Name\"` and \
+            return Err(
+                Failure::coded(Code::Identity, "git doesn't know who you are")
+                    .with_details(stderr_lines(&out.stderr))
+                    .with_hint(
+                        "set it with `git config --global user.name \"Your Name\"` and \
                      `git config --global user.email you@example.com`",
-                ));
+                    ),
+            );
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
@@ -299,10 +304,10 @@ impl Engine for GitCli {
         )?;
         let text = String::from_utf8_lossy(&out.stdout);
         parse_symref(&text).ok_or_else(|| {
-            Failure::error(format!(
-                "couldn't find the default branch of {}",
-                self.remote
-            ))
+            Failure::coded(
+                Code::MissingBranch,
+                format!("couldn't find the default branch of {}", self.remote),
+            )
             .with_hint(
                 "the repository may be empty; otherwise name the branch: <remote>@<branch>:<path>",
             )
@@ -311,10 +316,10 @@ impl Engine for GitCli {
 
     fn fetch_tip(&mut self, branch: &str) -> Result<Fetched> {
         self.branch_tip(branch)?.ok_or_else(|| {
-            Failure::error(format!(
-                "branch `{branch}` doesn't exist on {}",
-                self.remote
-            ))
+            Failure::coded(
+                Code::MissingBranch,
+                format!("branch `{branch}` doesn't exist on {}", self.remote),
+            )
             .with_hint("check the name, or leave out @<branch> to use the default branch")
         })
     }
@@ -749,12 +754,14 @@ pub(crate) fn sign(mut cmd: Command, author: &str, committer: &str, message: &st
     }
     let out = run_with_input(cmd, message.as_bytes(), "sign the commit")?;
     if !out.status.success() {
-        return Err(Failure::error("git couldn't sign the commit")
-            .with_details(stderr_lines(&out.stderr))
-            .with_hint(
-                "check your signing setup (user.signingkey, gpg.format, gpg or ssh-agent), \
+        return Err(
+            Failure::coded(Code::SignFailed, "git couldn't sign the commit")
+                .with_details(stderr_lines(&out.stderr))
+                .with_hint(
+                    "check your signing setup (user.signingkey, gpg.format, gpg or ssh-agent), \
                  or pass --no-sign",
-            ));
+                ),
+        );
     }
     Ok(Oid::new(String::from_utf8_lossy(&out.stdout).trim()))
 }
@@ -838,14 +845,13 @@ fn remote_failure(remote: &str, what: &str, stderr: &[u8]) -> Failure {
         return super::sha256_unsupported(remote);
     }
     if is_refusal(&lines.join("\n")) {
-        Failure::new(
-            Exit::Rejected,
-            format!("{remote} refused to let soru {what}"),
-        )
-        .with_details(lines)
-        .with_hint("check that the repository exists and that your git credentials can push to it")
+        Failure::coded(Code::Auth, format!("{remote} refused to let soru {what}"))
+            .with_details(lines)
+            .with_hint(
+                "check that the repository exists and that your git credentials can push to it",
+            )
     } else {
-        Failure::error(format!("couldn't {what} from {remote}"))
+        Failure::coded(Code::Network, format!("couldn't {what} from {remote}"))
             .with_details(lines)
             .with_hint("check the remote URL and your network connection")
     }

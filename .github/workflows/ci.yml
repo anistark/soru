@@ -15,6 +15,16 @@ jobs:
           components: rustfmt, clippy
       - uses: extractions/setup-just@v2
       - run: just check
+      # The GitHub Action (action.yml) with the soru just tested: a dry run against this repo.
+      - run: echo "$PWD/target/debug" >> "$GITHUB_PATH"
+      - id: action
+        uses: ./
+        with:
+          folder: assets/logo
+          target: ${{ github.repository }}@main:assets/logo
+          dry-run: true
+          skip-install: true
+      - run: test "${{ steps.action.outputs.ok }}" = true
 
   msrv:
     runs-on: ubuntu-latest

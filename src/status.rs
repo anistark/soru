@@ -11,7 +11,7 @@ use crate::state::State;
 use crate::sync;
 use crate::target::Target;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Report {
     pub remote: String,
     pub branch: String,
@@ -23,6 +23,7 @@ pub struct Report {
     pub to_push: Vec<Change>,
     pub to_pull: Vec<Change>,
     /// Changed on both sides, with how.
+    #[serde(serialize_with = "crate::exit::serialize_notes")]
     pub conflicts: Vec<(String, &'static str)>,
     /// Left in conflict by `soru pull --merge` and not resolved yet.
     pub unresolved: Vec<String>,

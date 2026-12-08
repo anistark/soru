@@ -5,10 +5,11 @@ soru is a Rust command-line tool that pushes a local folder into a remote Git re
 ## What it does
 
 ```sh
-soru [--engine git|native] push [<dir>] [<target>] [-m <msg>] [--author "Name <email>"] [--mode replace|overlay|add] [--dry-run] [-y]
+soru [--engine git|native] [--json] push [<dir>] [<target>] [-m <msg>] [--author "Name <email>"] [--mode replace|overlay|add] [--dry-run] [-y]
           [--branch <name>] [--pr] [--sign|--no-sign] [--signoff] [--co-author "Name <email>"]... [-o <opt>]...
 soru pull [<target>] [<dir>] [--merge]
 soru status [<dir>]
+soru mcp
 ```
 
 Every command works in a throwaway bare repository in the OS temp dir (deleted at the end). It resolves the branch (the one in the target, or the remote's default), then fetches the tip without file contents. If the server ignores filters, soru warns that one snapshot was downloaded. The steps below name the git engine's commands; the native engine does the same through gix (see Engines).
@@ -92,6 +93,15 @@ Every command works in a throwaway bare repository in the OS temp dir (deleted a
 
 Summaries go to stdout (with a web link for GitHub, GitLab and Codeberg). Progress, warnings and errors go to stderr.
 
+### Automation (v0.6)
+
+- **Library** (`src/lib.rs`): `soru::push(&PushOptions, &mut dyn Ui) -> Result<Pushed>`, `soru::pull(&PullOptions, ..) -> Result<pull::Report>`, `soru::status(&StatusOptions, ..)`. Target and state resolution, argument checks, engine choice (`open_engine`) and pull requests live here. `Pushed::problem()` is a pull request that failed after the push; `pull::Report::problem()` is files left in conflict. `src/main.rs` only parses arguments, renders and prints. Reports derive `Serialize`; that serialization *is* the JSON format.
+- **Error codes** (`exit::Code`): stable kebab-case names, each tied to one exit code (`Code::exit`). `Failure::coded(code, msg)` / `.with_code(code)`; a plain `Failure::new/error/usage` gets the generic code for its exit. Adding a code is fine; renaming or moving one is a breaking change. The README lists them all.
+- **`--json`** (global): one object on stdout. Success: `{"ok": true, "command", ...report}`; failure: `{"ok": false, "command", "error": Failure::to_json()}`; a `problem()` gives `ok: false` with the report and `error`. clap's own errors become `usage`. Never prompts (`Terminal { interactive: false }`).
+- **`soru mcp`** (`src/mcp.rs`): stdio, one JSON-RPC message per line, nothing else on stdout (the library never prints). Dual-era: 2026-07-28 clients (`server/discover`, `_meta["io.modelcontextprotocol/protocolVersion"]` on each request, `-32022` for an unknown version, `-32602` without `_meta`) and legacy clients (`initialize`, 2025-11-25 and older). Every result has `resultType: "complete"`. Tools `soru_push`, `soru_pull`, `soru_status`; failures are `isError: true` results with the `--json` object in `structuredContent` and as text.
+- **GitHub Action** (`action.yml`, composite): installs with `cargo install soru --locked` + `actions/cache` (or `skip-install`), runs `soru --json push`, outputs `ok`, `status`, `commit`, `pull-request-url`, `error-code`, `result`. Inputs reach the shell only through `env:`. Defaults to the native engine with `SORU_TOKEN`/`GH_TOKEN` from `inputs.token`, and the bot as author and committer. CI runs it (`uses: ./`, dry run) with the build it just tested.
+- **Prompts:** only the replace-mode delete confirmation, skipped by `-y`; it asks only with an interactive terminal and never under `--json`, MCP or the library (`Quiet`).
+
 ### Exit codes (`src/exit.rs`)
 
 `0` done, or nothing to do · `1` error (network, git missing, refused deletion, unreadable state, signing failed, pull request not opened, an LFS transfer failed, a pull would write through a symlink, a SHA-256 repository, unexpected) · `2` usage (bad arguments, target, folder, `--author`, no saved target, pull into a non-empty untracked folder or with a different target, `--pr` on an unknown host, an `http://` remote that wants a token, a bad `SORU_ENGINE`) · `3` conflict (changed on both sides, unresolved files, path exists in `add` mode, or a pull left files to resolve) · `4` refused by the host.
@@ -115,7 +125,9 @@ Summaries go to stdout (with a web link for GitHub, GitLab and Codeberg). Progre
 ## Where things are
 
 ```
-src/main.rs              CLI (clap): push, pull, status; target and state resolution; the terminal Ui
+src/lib.rs               the library: push/pull/status options and functions, open_engine, pull requests, target resolution
+src/main.rs              CLI (clap): parse, call the library, render text or --json; the terminal Ui
+src/mcp.rs               soru mcp: the MCP server (both protocol eras, three tools)
 src/push.rs              push: Request, Mode, Ui trait, Report, run(), tracked and untracked; race and real-host tests
 src/pull.rs              pull: first pull, tracked update, --merge
 src/status.rs            status
@@ -137,16 +149,20 @@ tests/cli.rs             end-to-end tests of push against local bare remotes
 tests/sync.rs            end-to-end tests of pull, status and tracked pushes (incl. two people taking turns)
 tests/review.rs          --branch, --pr (with a fake gh on PATH), protected branches, signing, trailers, -o
 tests/native.rs          native only: path-only fetching, pull downloads, HTTP without git on PATH, auth refusals
+tests/json.rs            --json output and error codes
+tests/mcp.rs             soru mcp over stdio, both protocol eras, real pushes and pulls
+tests/library.rs         soru::push/pull/status and codes through the library (sets the hermetic env in-process)
 tests/fidelity.rs        v0.5: submodules, file/folder swaps, symlinks, case collisions, SHA-256, .gitattributes, LFS; compared with real git and git-lfs commits
 tests/common/mod.rs      test helpers (hermetic git, bare remotes, mirrors); also the unit tests' `testutil`
 tests/common/bin.rs      running the soru binary (integration tests only)
 tests/common/http.rs     a smart-HTTP server (`git http-backend` behind a tiny HTTP front, optional basic auth) and a minimal LFS batch server
 justfile                 dev commands (`just --list`)
 assets/logo/             logo files (generated; don't edit the SVGs by hand)
-.github/workflows/ci.yml just check and an MSRV 1.95 build, both on Ubuntu
+action.yml               the GitHub Action (composite: install, soru --json push, outputs)
+.github/workflows/ci.yml just check, the Action (dry run) and an MSRV 1.95 build, all on Ubuntu
 ```
 
-Every git call goes through the `Engine` trait, so `push.rs`, `pull.rs` and `status.rs` don't know which engine runs. The decision logic in `sync.rs` never touches git. Keep `main.rs` to CLI wiring.
+Every git call goes through the `Engine` trait, so `push.rs`, `pull.rs` and `status.rs` don't know which engine runs. The decision logic in `sync.rs` never touches git. Keep `main.rs` to CLI wiring; behaviour belongs in the library.
 
 ## Checks
 
@@ -155,10 +171,11 @@ Every git call goes through the `Engine` trait, so `push.rs`, `pull.rs` and `sta
 ```sh
 just check                    # what CI runs: fmt --check, clippy -D warnings, tests, then the end-to-end tests on native
 just test conflict            # tests whose name matches a filter
-just test-native conflict     # the end-to-end tests (cli, sync, review, fidelity) with SORU_ENGINE=native
+just test-native conflict     # the end-to-end tests (cli, sync, review, fidelity, json, mcp) with SORU_ENGINE=native
 just format                   # format the code
 just soru push --dry-run ./some-dir owner/repo@main:some/path   # soru from source, args passed as is
-just publish --dry-run        # checks, then cargo publish; releases happen only this way, by the owner
+just publish --dry-run        # checks, then cargo publish, then just gh-tag; releases happen only this way, by the owner
+just gh-tag                   # tag v<version> and push the tag (run by just publish)
 ```
 
 CI runs `just check` and an MSRV (1.95) build, both on Ubuntu. All pass before a change is done. macOS and Windows aren't checked in CI, so run `just check` locally when you touch platform-specific code.

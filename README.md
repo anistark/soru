@@ -52,7 +52,10 @@ By default soru runs git 2.34 or newer from your `PATH`, with your git credentia
 soru push [<dir>] [<target>] [options]    # send a folder to <target>
 soru pull [<target>] [<dir>] [--merge]    # download a folder, or update one
 soru status [<dir>]                       # what a push or pull would do
+soru mcp                                  # serve these as MCP tools, for AI agents
 ```
+
+Global options: `--engine git|native` (see [Engines](#engines)) and `--json` (see [Automation](#automation)).
 
 After the first push or pull, a folder remembers its target, so inside it a bare `soru push`, `soru pull` or `soru status` is enough.
 
@@ -171,6 +174,72 @@ With the native engine:
 
 The native engine will become the default in a later release.
 
+## Automation
+
+soru is built to be called from CI jobs, scripts and AI agents: no prompts without a terminal, explicit exit codes, and structured results.
+
+### JSON output
+
+`--json` prints one JSON object on stdout, for success and failure alike, and never asks a question. Progress stays on stderr.
+
+```sh
+soru --json push ./site anistark/soru@main:docs
+```
+
+```json
+{"ok":true,"command":"push","status":"pushed","commit":"1dcc2abe…","remote":"https://github.com/anistark/soru.git","branch":"main","path":"docs","base":"ebb101e4…","changes":[{"kind":"added","path":"index.html"}],"to_pull":[],"replaces":null,"into":null,"branch_exists":true}
+```
+
+`status` is `pushed`, `up-to-date` or `dry-run`. A failure looks like:
+
+```json
+{"ok":false,"command":"push","error":{"code":"conflict","exit":3,"message":"conflict: docs changed on main since …","details":["M  docs/index.html"],"hint":"bring those changes into your folder, then push again"}}
+```
+
+### Error codes
+
+`error.code` is stable: scripts can branch on it. Each code belongs to one exit code.
+
+| Exit | Codes |
+|---|---|
+| 1 | `error`, `network`, `git-missing`, `identity`, `missing-branch`, `missing-path`, `path-not-folder`, `gave-up`, `cancelled`, `delete-refused`, `empty-folder`, `state`, `sign-failed`, `pr-failed`, `lfs`, `symlink`, `sha256-unsupported`, `unsupported-server` |
+| 2 | `usage`, `invalid-target`, `no-target`, `not-a-folder`, `not-empty`, `tracks-elsewhere`, `unknown-forge`, `insecure-http` |
+| 3 | `conflict`, `unresolved`, `unmerged`, `path-exists` |
+| 4 | `refused`, `auth`, `protected-branch` |
+
+### GitHub Action
+
+```yaml
+- uses: anistark/soru@v0.6.0
+  with:
+    folder: site
+    target: anistark/docs@main:soru
+    message: "docs: publish soru"
+    token: ${{ secrets.DOCS_TOKEN }}   # the default github.token can push to this repository only
+```
+
+Inputs: `folder`, `target`, `message`, `mode`, `yes`, `branch`, `pr`, `dry-run`, `engine` (default `native`), `token`, `author` (default the github-actions bot), `version` (default `latest`). Outputs: `ok`, `status`, `commit`, `pull-request-url`, `error-code` and the full `result` JSON. The step fails with soru's exit code. It installs soru with `cargo install` and caches it. Linux and macOS runners.
+
+### MCP server
+
+`soru mcp` serves three tools over stdio, so an AI agent can push, pull or check a folder in one call: `soru_push`, `soru_pull` and `soru_status`. It speaks the current MCP protocol (2026-07-28) and the older handshake-based versions. For example, with Claude Code:
+
+```sh
+claude mcp add soru -- soru mcp
+```
+
+Tools never ask questions (a push that would delete more than 10 files needs `yes: true`). Results carry the same JSON as `--json`, and a failure is a tool error with its code.
+
+### Library
+
+The command is a thin layer over the `soru` crate: `soru::push`, `soru::pull` and `soru::status` take options and return reports, or a `Failure` with the same codes.
+
+```rust
+let mut options = soru::PushOptions::new("./site");
+options.target = Some("anistark/soru@main:docs".parse()?);
+let pushed = soru::push(&options, &mut soru::Quiet)?;
+```
+
 ## Target syntax
 
 ```
@@ -199,6 +268,8 @@ soru never overwrites a change it hasn't seen. For a tracked folder that's decid
 | 2 | Usage error (bad arguments or target) |
 | 3 | Conflict: changed on both sides, or exists in `add` mode, or a pull left files to resolve |
 | 4 | The host refused (auth, permissions, protected branch, server hook) |
+
+`--json`, MCP and the library also give a finer, stable [error code](#error-codes).
 
 ## How it works
 

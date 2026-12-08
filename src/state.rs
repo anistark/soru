@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::{Entry, Files, Oid};
-use crate::exit::{Failure, Result};
+use crate::exit::{Code, Failure, Result};
 use crate::target::Target;
 
 /// The folder inside a tracked folder that holds soru's files.
@@ -163,7 +163,7 @@ fn read(path: &Path) -> Result<Option<String>> {
 
 fn parse<T: for<'de> Deserialize<'de>>(path: &Path, text: &str) -> Result<T> {
     toml::from_str(text).map_err(|e| {
-        Failure::error(format!("couldn't read {}", path.display()))
+        Failure::coded(Code::State, format!("couldn't read {}", path.display()))
             .with_details(e.to_string().lines().map(String::from))
             .with_hint(format!(
                 "fix the file, or delete {} to stop tracking this folder",
@@ -188,11 +188,14 @@ pub fn load_state(folder: &Path) -> Result<Option<State>> {
     }
     let versioned: Versioned = parse(&path, &text)?;
     if versioned.version != VERSION {
-        return Err(Failure::error(format!(
-            "{} is version {}, and this soru only reads version {VERSION}",
-            path.display(),
-            versioned.version
-        ))
+        return Err(Failure::coded(
+            Code::State,
+            format!(
+                "{} is version {}, and this soru only reads version {VERSION}",
+                path.display(),
+                versioned.version
+            ),
+        )
         .with_hint("update soru, or delete .soru/ to stop tracking this folder"));
     }
     parse(&path, &text).map(Some)
