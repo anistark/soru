@@ -4,6 +4,8 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
 ### Added
 - Git LFS without git-lfs: files your folder's `.gitattributes` mark `filter=lfs` are committed as pointers (byte for byte as git-lfs writes them), and their content is uploaded to the LFS store first, over HTTPS or SSH. `soru pull` downloads them. Both engines.
 - soru notes when `.gitattributes` files above the folder exist, since only the folder's own rules apply.
