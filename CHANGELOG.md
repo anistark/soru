@@ -4,6 +4,8 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
 ### Added
 - `--json`: one JSON object on stdout per command (the result, or the error), and never a prompt.
 - Stable error codes (`conflict`, `protected-branch`, `delete-refused`, ...) next to the exit codes, in `--json`, MCP and the library. The README lists them all.
