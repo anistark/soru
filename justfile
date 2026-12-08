@@ -18,15 +18,20 @@ soru *args:
 test *args:
     cargo test {{args}}
 
+# Run the end-to-end tests on the native engine (pass a filter to run some)
+test-native *args:
+    SORU_ENGINE=native cargo test --test cli --test sync --test review {{args}}
+
 # Format the code
 format:
     cargo fmt
 
-# What CI runs: format check, clippy with warnings as errors, tests
+# What CI runs: format check, clippy with warnings as errors, tests on both engines
 check:
     cargo fmt --check
     cargo clippy --all-targets -- -D warnings
     cargo test
+    just test-native
 
 # Publish this version to crates.io from this machine, after the checks (try `just publish --dry-run`)
 [no-exit-message]

@@ -2,7 +2,7 @@
 name = "soru"
 version = "0.3.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.95"
 description = "Push a folder into any Git repo at an exact path, without cloning it"
 authors = ["Kumar Anirudha"]
 license = "MIT"
@@ -17,6 +17,7 @@ exclude = ["plan/", ".github/", "assets/", "AGENTS.md", "CLAUDE.md", "justfile"]
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 toml = "1"
+gix = { version = "0.91", default-features = false, features = ["sha1", "blocking-http-transport-reqwest-rust-tls", "dirwalk"] }
 
 [profile.release]
 lto = true

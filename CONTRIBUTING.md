@@ -13,7 +13,7 @@ For anything bigger than a small fix, open an issue first so we can agree on the
 
 ## Setup
 
-You need Rust 1.85 or newer, git 2.34 or newer, and [`just`](https://github.com/casey/just).
+You need Rust 1.95 or newer, git 2.34 or newer, and [`just`](https://github.com/casey/just).
 
 ```sh
 just check     # what CI runs: format check, clippy with warnings as errors, tests
@@ -53,4 +53,4 @@ SORU_TEST_REMOTE=git@github.com:you/throwaway.git cargo test real_host -- --igno
 
 ## Supported Rust versions
 
-soru builds on Rust 1.85 and newer (CI checks it). Raising the minimum is done in a minor release and noted in the changelog.
+soru builds on Rust 1.95 and newer (CI checks it). Raising the minimum is done in a minor release and noted in the changelog.

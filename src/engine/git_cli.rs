@@ -10,27 +10,21 @@
 //! - Pushes always run with `-c push.negotiate=false`, which fails against a shallow, blobless
 //!   repository otherwise.
 
-use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
     Change, ChangeKind, CommitSpec, DirTree, EMPTY_TREE, Engine, Entry, Fetched, Files, Kind, Oid,
-    PushOutcome, Update,
+    PushOutcome, Scratch, Update,
 };
 use crate::exit::{Exit, Failure, Result};
 
 /// The oldest git soru is tested with.
 pub const MIN_GIT: (u32, u32) = (2, 34);
-
-/// Keep the scratch repository here instead of a temp dir, and don't delete it (debugging and
-/// tests).
-const SCRATCH_ENV: &str = "SORU_SCRATCH_DIR";
 
 /// Inherited variables that would point git somewhere other than the scratch repository.
 const GIT_LOCATION_VARS: &[&str] = &[
@@ -77,30 +71,6 @@ fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
     Some((major, minor, patch))
 }
 
-/// The scratch directory; removed on drop unless it was given through `SORU_SCRATCH_DIR`.
-struct Scratch {
-    path: PathBuf,
-    keep: bool,
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        if !self.keep {
-            let _ = fs::remove_dir_all(&self.path);
-        }
-    }
-}
-
-fn unique_temp_dir() -> PathBuf {
-    static COUNTER: AtomicU32 = AtomicU32::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    env::temp_dir().join(format!("soru-{}-{nanos}-{n}", std::process::id()))
-}
-
 pub struct GitCli {
     remote: String,
     scratch: Scratch,
@@ -112,28 +82,8 @@ pub struct GitCli {
 impl GitCli {
     /// Create the scratch repository and point its `origin` at `remote`.
     pub fn new(remote: &str) -> Result<Self> {
-        let scratch = match env::var_os(SCRATCH_ENV) {
-            Some(dir) if !dir.is_empty() => Scratch {
-                path: PathBuf::from(dir),
-                keep: true,
-            },
-            _ => Scratch {
-                path: unique_temp_dir(),
-                keep: false,
-            },
-        };
-        let git_dir = scratch.path.join("repo.git");
-        if git_dir.exists() {
-            fs::remove_dir_all(&git_dir).map_err(|e| {
-                Failure::error(format!("couldn't clear {}: {e}", git_dir.display()))
-            })?;
-        }
-        fs::create_dir_all(&scratch.path).map_err(|e| {
-            Failure::error(format!(
-                "couldn't create a scratch directory at {}: {e}",
-                scratch.path.display()
-            ))
-        })?;
+        let scratch = Scratch::create()?;
+        let git_dir = scratch.fresh_repo_dir()?;
         let engine = Self {
             remote: remote.to_string(),
             index: scratch.path.join("index"),
@@ -157,14 +107,7 @@ impl GitCli {
     }
 
     fn prepare(&self, cmd: &mut Command) {
-        for var in GIT_LOCATION_VARS {
-            cmd.env_remove(var);
-        }
-        cmd.env("GIT_DIR", &self.git_dir)
-            .env("LC_ALL", "C")
-            .env("LANGUAGE", "C")
-            .current_dir(&self.scratch.path)
-            .stdin(Stdio::null());
+        prepare(cmd, &self.git_dir, &self.scratch.path);
         for (key, value) in &self.extra_env {
             cmd.env(key, value);
         }
@@ -227,22 +170,8 @@ impl GitCli {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 
-    /// Run `cmd` with `input` on stdin. Returns the output whatever the exit status.
-    fn run_with_input(&self, mut cmd: Command, input: &[u8], what: &str) -> Result<Output> {
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| Failure::error(format!("couldn't run git to {what}: {e}")))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(input)
-                .map_err(|e| Failure::error(format!("couldn't run git to {what}: {e}")))?;
-        }
-        child
-            .wait_with_output()
-            .map_err(|e| Failure::error(format!("couldn't run git to {what}: {e}")))
+    fn run_with_input(&self, cmd: Command, input: &[u8], what: &str) -> Result<Output> {
+        run_with_input(cmd, input, what)
     }
 
     /// Point the scratch repository's excludes at the folder's `.soruignore`, and always leave
@@ -526,7 +455,7 @@ impl Engine for GitCli {
             "read the new tree",
         )?;
         let tree = String::from_utf8_lossy(&tree).trim().to_string();
-        let mut cmd = self.cmd(&[
+        let cmd = self.cmd(&[
             "commit-tree",
             "-S",
             &tree,
@@ -535,22 +464,7 @@ impl Engine for GitCli {
             "-F",
             "-",
         ]);
-        for (role, ident) in [("AUTHOR", &author), ("COMMITTER", &committer)] {
-            let (name, email, date) = split_ident(ident);
-            cmd.env(format!("GIT_{role}_NAME"), name)
-                .env(format!("GIT_{role}_EMAIL"), email)
-                .env(format!("GIT_{role}_DATE"), date);
-        }
-        let out = self.run_with_input(cmd, spec.message.as_bytes(), "sign the commit")?;
-        if !out.status.success() {
-            return Err(Failure::error("git couldn't sign the commit")
-                .with_details(stderr_lines(&out.stderr))
-                .with_hint(
-                    "check your signing setup (user.signingkey, gpg.format, gpg or ssh-agent), \
-                     or pass --no-sign",
-                ));
-        }
-        Ok(Oid::new(String::from_utf8_lossy(&out.stdout).trim()))
+        sign(cmd, &author, &committer, spec.message)
     }
 
     fn identity(&mut self) -> Result<String> {
@@ -686,34 +600,7 @@ impl Engine for GitCli {
 
     fn merge(&mut self, base: &[u8], ours: &[u8], theirs: &[u8]) -> Result<(Vec<u8>, bool)> {
         let dir = self.scratch.path.join("merge");
-        let write = |name: &str, bytes: &[u8]| {
-            fs::create_dir_all(&dir)
-                .and_then(|()| fs::write(dir.join(name), bytes))
-                .map_err(|e| Failure::error(format!("couldn't prepare a merge: {e}")))
-        };
-        write("base", base)?;
-        write("ours", ours)?;
-        write("theirs", theirs)?;
-        let mut cmd = self.cmd(&[
-            "merge-file",
-            "-p",
-            "-L",
-            "yours",
-            "-L",
-            "base",
-            "-L",
-            "upstream",
-            "ours",
-            "base",
-            "theirs",
-        ]);
-        cmd.current_dir(&dir);
-        let out = self.output(cmd, "merge a file")?;
-        match out.status.code() {
-            Some(0) => Ok((out.stdout, false)),
-            Some(n) if (1..=127).contains(&n) => Ok((out.stdout, true)),
-            _ => Err(git_failure("merge a file", &out.stderr)),
-        }
+        merge_file(self.cmd(MERGE_ARGS), &dir, base, ours, theirs)
     }
 
     fn ignored(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>> {
@@ -733,6 +620,99 @@ impl Engine for GitCli {
             Some(1) => Ok(Vec::new()),
             _ => Err(git_failure("read .soruignore", &out.stderr)),
         }
+    }
+}
+
+/// Clear inherited git locations and point git at `git_dir`, with stable messages.
+pub(crate) fn prepare(cmd: &mut Command, git_dir: &Path, cwd: &Path) {
+    for var in GIT_LOCATION_VARS {
+        cmd.env_remove(var);
+    }
+    cmd.env("GIT_DIR", git_dir)
+        .env("LC_ALL", "C")
+        .env("LANGUAGE", "C")
+        .current_dir(cwd)
+        .stdin(Stdio::null());
+}
+
+/// Run `cmd` with `input` on stdin. Returns the output whatever the exit status.
+pub(crate) fn run_with_input(mut cmd: Command, input: &[u8], what: &str) -> Result<Output> {
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| Failure::error(format!("couldn't run git to {what}: {e}")))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(input)
+            .map_err(|e| Failure::error(format!("couldn't run git to {what}: {e}")))?;
+    }
+    child
+        .wait_with_output()
+        .map_err(|e| Failure::error(format!("couldn't run git to {what}: {e}")))
+}
+
+/// Run a prepared `git commit-tree -S <tree> -p <parent> -F -` with these identities (`Name
+/// <email> <seconds> <tz>`) and message. Returns the signed commit.
+pub(crate) fn sign(mut cmd: Command, author: &str, committer: &str, message: &str) -> Result<Oid> {
+    for (role, ident) in [("AUTHOR", author), ("COMMITTER", committer)] {
+        let (name, email, date) = split_ident(ident);
+        cmd.env(format!("GIT_{role}_NAME"), name)
+            .env(format!("GIT_{role}_EMAIL"), email)
+            .env(format!("GIT_{role}_DATE"), date);
+    }
+    let out = run_with_input(cmd, message.as_bytes(), "sign the commit")?;
+    if !out.status.success() {
+        return Err(Failure::error("git couldn't sign the commit")
+            .with_details(stderr_lines(&out.stderr))
+            .with_hint(
+                "check your signing setup (user.signingkey, gpg.format, gpg or ssh-agent), \
+                 or pass --no-sign",
+            ));
+    }
+    Ok(Oid::new(String::from_utf8_lossy(&out.stdout).trim()))
+}
+
+/// `git merge-file` arguments, run in a folder holding `ours`, `base` and `theirs`.
+pub(crate) const MERGE_ARGS: &[&str] = &[
+    "merge-file",
+    "-p",
+    "-L",
+    "yours",
+    "-L",
+    "base",
+    "-L",
+    "upstream",
+    "ours",
+    "base",
+    "theirs",
+];
+
+/// Three-way merge with a prepared `git` + [`MERGE_ARGS`] command, using `dir` for the inputs.
+pub(crate) fn merge_file(
+    mut cmd: Command,
+    dir: &Path,
+    base: &[u8],
+    ours: &[u8],
+    theirs: &[u8],
+) -> Result<(Vec<u8>, bool)> {
+    let write = |name: &str, bytes: &[u8]| {
+        fs::create_dir_all(dir)
+            .and_then(|()| fs::write(dir.join(name), bytes))
+            .map_err(|e| Failure::error(format!("couldn't prepare a merge: {e}")))
+    };
+    write("base", base)?;
+    write("ours", ours)?;
+    write("theirs", theirs)?;
+    cmd.current_dir(dir);
+    let out = cmd
+        .output()
+        .map_err(|e| Failure::error(format!("couldn't run git to merge a file: {e}")))?;
+    match out.status.code() {
+        Some(0) => Ok((out.stdout, false)),
+        Some(n) if (1..=127).contains(&n) => Ok((out.stdout, true)),
+        _ => Err(git_failure("merge a file", &out.stderr)),
     }
 }
 
@@ -783,7 +763,7 @@ fn remote_failure(remote: &str, what: &str, stderr: &[u8]) -> Failure {
     }
 }
 
-fn is_refusal(stderr: &str) -> bool {
+pub(crate) fn is_refusal(stderr: &str) -> bool {
     let text = stderr.to_ascii_lowercase();
     [
         "permission denied",
@@ -874,7 +854,7 @@ fn parse_push_porcelain(stdout: &str) -> Option<PorcelainStatus> {
 }
 
 /// `Name <email> <seconds> <tz>` → name, email and `<seconds> <tz>`.
-fn split_ident(ident: &str) -> (String, String, String) {
+pub(crate) fn split_ident(ident: &str) -> (String, String, String) {
     let date = ident_time(ident);
     let who = ident.strip_suffix(&date).unwrap_or(ident).trim();
     match who.rsplit_once('<') {
@@ -888,7 +868,7 @@ fn split_ident(ident: &str) -> (String, String, String) {
 }
 
 /// The `<seconds> <tz>` at the end of a git identity line.
-fn ident_time(ident: &str) -> String {
+pub(crate) fn ident_time(ident: &str) -> String {
     let fields: Vec<&str> = ident.rsplitn(3, ' ').collect();
     match fields.as_slice() {
         [tz, secs, _] => format!("{secs} {tz}"),

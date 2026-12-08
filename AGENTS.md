@@ -1,17 +1,30 @@
 # Working on soru as an agent
 
-soru is a Rust command-line tool that pushes a local folder into a remote Git repository at an exact path, without cloning the repository. It works on top of the system `git` (2.34 or newer). This file describes what is implemented today.
+soru is a Rust command-line tool that pushes a local folder into a remote Git repository at an exact path, without cloning the repository. It has two engines: the system `git` (2.34 or newer, the default) and a native one built on gitoxide (`--engine native`). This file describes what is implemented today.
 
 ## What it does
 
 ```sh
-soru push [<dir>] [<target>] [-m <msg>] [--author "Name <email>"] [--mode replace|overlay|add] [--dry-run] [-y]
+soru [--engine git|native] push [<dir>] [<target>] [-m <msg>] [--author "Name <email>"] [--mode replace|overlay|add] [--dry-run] [-y]
           [--branch <name>] [--pr] [--sign|--no-sign] [--signoff] [--co-author "Name <email>"]... [-o <opt>]...
 soru pull [<target>] [<dir>] [--merge]
 soru status [<dir>]
 ```
 
-Every command works in a throwaway bare repository in the OS temp dir (deleted at the end). It resolves the branch (the one in the target, or the remote's default via `git ls-remote --symref`), then fetches the tip with `git fetch --depth=1 --filter=blob:none`: one commit and its trees, no file contents. If the server ignores the filter, soru warns that one snapshot was downloaded.
+Every command works in a throwaway bare repository in the OS temp dir (deleted at the end). It resolves the branch (the one in the target, or the remote's default), then fetches the tip without file contents. If the server ignores filters, soru warns that one snapshot was downloaded. The steps below name the git engine's commands; the native engine does the same through gix (see Engines).
+
+### Engines (`src/engine/`)
+
+- `--engine` (global flag) or `SORU_ENGINE` picks `git` (default) or `native` (`main.rs`, `open_engine`). Both implement the `Engine` trait, and the CLI holds a `Box<dyn Engine>`.
+- **`GitCli`** (`git_cli.rs`): `git fetch --depth=1 --filter=blob:none` (every tree of the tip), `git add` to hash, `fast-import` to commit, `git push --porcelain`.
+- **`Native`** (`native/`): gix 0.91 over protocol v2, with a scratch repo that is a real bare repo (so `SORU_SCRATCH_DIR` and git-based test checks work).
+  - **Lazy fetching**, like a partial clone: the tip commit with `filter tree:0` + `deepen 1`, each tree on the path with `filter tree:0` (exactly that tree), a folder's whole subtree with `filter blob:none` when its files are listed, and blobs in one request for a pull. Without filter support it fetches the whole snapshot once.
+  - **Folder hashing** uses gix's dirwalk with the folder as the scratch repo's work tree (same ignore rules as git, `info/exclude` holds `/.soru/` and `.soruignore`). LFS is refused through gix's attribute stack.
+  - **Push** is soru's own (`native/wire.rs`; gix can't push): a pack of objects this run created that the server doesn't have, sent to receive-pack with the commit it was built on as the old value. The server compare-and-swaps; an advertised value that differs, or `ng … failed to update ref`, is Stale. Other `ng` lines are refusals with the side-band messages.
+  - **Credentials** (`native/auth.rs`, only on an HTTP 401): `SORU_TOKEN`, then `GH_TOKEN`/`GITHUB_TOKEN` (or the `GH_ENTERPRISE_` ones), `GITLAB_TOKEN`/`CI_JOB_TOKEN`, `FORGEJO_TOKEN`/`GITEA_TOKEN`, then `gh auth token` / `glab config get token`. Never over plain `http://` (gix refuses; soru exits 2 with a hint). SSH goes through the system `ssh`.
+  - **Still needs git:** `pull --merge` (`git merge-file`) and `--sign` (`git commit-tree -S`), run against the scratch repo with a clear error when git is missing. `file://` remotes spawn `git-upload-pack` / `git-receive-pack`.
+  - **Modes are strings as `ls-tree` prints them** (`040000`, `100644`): state files store them, so both engines must agree.
+  - A branch listed twice in one run reconnects first: a long-lived upload-pack (`file://`, SSH) can answer from a stale ref cache.
 
 ### Tracking (`src/state.rs`, `src/sync.rs`)
 
@@ -71,7 +84,7 @@ Summaries go to stdout (with a web link for GitHub, GitLab and Codeberg). Progre
 
 ### Exit codes (`src/exit.rs`)
 
-`0` done, or nothing to do · `1` error (network, git missing, refused deletion, unreadable state, signing failed, pull request not opened, unexpected) · `2` usage (bad arguments, target, folder, `--author`, no saved target, pull into a non-empty untracked folder or with a different target, `--pr` on an unknown host) · `3` conflict (changed on both sides, unresolved files, path exists in `add` mode, or a pull left files to resolve) · `4` refused by the host.
+`0` done, or nothing to do · `1` error (network, git missing, refused deletion, unreadable state, signing failed, pull request not opened, unexpected) · `2` usage (bad arguments, target, folder, `--author`, no saved target, pull into a non-empty untracked folder or with a different target, `--pr` on an unknown host, an `http://` remote that wants a token, a bad `SORU_ENGINE`) · `3` conflict (changed on both sides, unresolved files, path exists in `add` mode, or a pull left files to resolve) · `4` refused by the host.
 
 ### Target syntax: `<remote>[@<branch>]:<path>` (`src/target.rs`)
 
@@ -86,6 +99,8 @@ Summaries go to stdout (with a web link for GitHub, GitLab and Codeberg). Progre
 - `SORU_DEFAULT_HOST`: the host `owner/repo` expands to.
 - `SORU_FORGE`: `github`, `gitlab` or `forgejo`, for `--pr` and web links when the host name doesn't say.
 - `SORU_SCRATCH_DIR`: keep the scratch repository in this folder instead of a temp dir, and don't delete it. For debugging and tests (the tests use it to check what was downloaded).
+- `SORU_ENGINE`: `git` or `native`, when `--engine` isn't given.
+- `SORU_TOKEN` and the host token variables above: HTTPS credentials for the native engine.
 
 ## Where things are
 
@@ -97,8 +112,11 @@ src/status.rs            status
 src/forge.rs             host detection, web and compare links, pull requests through gh / glab / tea
 src/sync.rs              the three-way decision (pure, unit-tested)
 src/state.rs             .soru/config.toml and state.toml (serde + toml), versioned
-src/engine/mod.rs        Engine trait and its types (Oid, Entry, Files, Update, Change, Fetched, PushOutcome)
-src/engine/git_cli.rs    GitCli: the Engine on the system git binary, version check
+src/engine/mod.rs        Engine trait and its types (Oid, Entry, Files, Update, Change, Fetched, PushOutcome), Scratch
+src/engine/git_cli.rs    GitCli: the Engine on the system git binary, version check; git helpers native reuses
+src/engine/native/mod.rs Native: the Engine on gix (lazy fetching, dirwalk hashing, tree editing)
+src/engine/native/wire.rs fetch (ls-refs, filtered fetch) and push (pack writer, receive-pack, report-status)
+src/engine/native/auth.rs HTTPS credentials from token variables and host CLIs
 src/plan.rs              change counts and file lists
 src/output.rs            push, pull and status summaries
 src/exit.rs              Exit codes and Failure (message, details, hint)
@@ -106,30 +124,33 @@ src/target.rs            target parser
 tests/cli.rs             end-to-end tests of push against local bare remotes
 tests/sync.rs            end-to-end tests of pull, status and tracked pushes (incl. two people taking turns)
 tests/review.rs          --branch, --pr (with a fake gh on PATH), protected branches, signing, trailers, -o
+tests/native.rs          native only: path-only fetching, pull downloads, HTTP without git on PATH, auth refusals
 tests/common/mod.rs      test helpers (hermetic git, bare remotes, mirrors); also the unit tests' `testutil`
 tests/common/bin.rs      running the soru binary (integration tests only)
+tests/common/http.rs     a smart-HTTP server (`git http-backend` behind a tiny HTTP front, optional basic auth)
 justfile                 dev commands (`just --list`)
 assets/logo/             logo files (generated; don't edit the SVGs by hand)
-.github/workflows/ci.yml just check and an MSRV 1.85 build, both on Ubuntu
+.github/workflows/ci.yml just check and an MSRV 1.95 build, both on Ubuntu
 ```
 
-Every git call goes through the `Engine` trait, so another implementation can replace `GitCli` without touching `push.rs`, `pull.rs` or `status.rs`. The decision logic in `sync.rs` never touches git. Keep `main.rs` to CLI wiring.
+Every git call goes through the `Engine` trait, so `push.rs`, `pull.rs` and `status.rs` don't know which engine runs. The decision logic in `sync.rs` never touches git. Keep `main.rs` to CLI wiring.
 
 ## Checks
 
-`just --list` has every command. You need Rust 1.85 or newer, git 2.34 or newer and [`just`](https://github.com/casey/just).
+`just --list` has every command. You need Rust 1.95 or newer, git 2.34 or newer and [`just`](https://github.com/casey/just).
 
 ```sh
-just check                    # what CI runs: fmt --check, clippy -D warnings, tests
+just check                    # what CI runs: fmt --check, clippy -D warnings, tests, then the end-to-end tests on native
 just test conflict            # tests whose name matches a filter
+just test-native conflict     # the end-to-end tests with SORU_ENGINE=native
 just format                   # format the code
 just soru push --dry-run ./some-dir owner/repo@main:some/path   # soru from source, args passed as is
 just publish --dry-run        # checks, then cargo publish; releases happen only this way, by the owner
 ```
 
-CI runs `just check` and an MSRV (1.85) build, both on Ubuntu. All pass before a change is done. macOS and Windows aren't checked in CI, so run `just check` locally when you touch platform-specific code.
+CI runs `just check` and an MSRV (1.95) build, both on Ubuntu. All pass before a change is done. macOS and Windows aren't checked in CI, so run `just check` locally when you touch platform-specific code.
 
-The push scenarios can run against a real host on a throwaway repository: `SORU_TEST_REMOTE=<url> cargo test real_host -- --ignored`. They use a fresh `soru-test/…` branch and delete it at the end.
+The push unit scenarios (`push.rs`, including the races) run on both engines. They can also run against a real host on a throwaway repository: `SORU_TEST_REMOTE=<url> cargo test real_host -- --ignored`. They use a fresh `soru-test/…` branch and delete it at the end.
 
 ## The roadmap
 
@@ -141,7 +162,7 @@ Planned and finished work lives in `plan/ROADMAP.md`, with the vision in `plan/o
 
 ## Conventions
 
-- Rust edition 2024, MSRV 1.85 (no let-chains). Keep dependencies few, and justify each new one; today there are three: clap, serde and toml.
+- Rust edition 2024, MSRV 1.95 (set by gix 0.91). Keep dependencies few, and justify each new one; today there are four: clap, serde, toml and gix (the native engine).
 - Clippy clean with `-D warnings`; rustfmt defaults.
 - Unit tests live next to the code in a `#[cfg(test)] mod tests`.
 - Errors are a `Failure` with an exit code, a message, detail lines and a hint saying what to do next.
@@ -156,10 +177,15 @@ Planned and finished work lives in `plan/ROADMAP.md`, with the vision in `plan/o
 - **Always push with `-c push.negotiate=false`.** It fails against a shallow, blobless repository otherwise.
 - **Use `--literal-pathspecs` (or `:(literal)`) when passing user paths to git,** so `*` or `[` in a path isn't a pattern.
 - **Never pass `--force`,** and never add a code path that rewrites the branch.
+- **Native push: the old value is the commit you built on,** never the advertised one. receive-pack accepts non-fast-forwards (only the `git push` client refuses them), so the compare-and-swap is the only protection.
+- **Native fetch: use `filter tree:0` to get one tree.** `tree:1` also sends its children. Drain the reader to the final flush after a pack, or the next request on a persistent connection fails.
+- **gix's high-level tree editor refuses entries whose objects aren't local;** in the blobless scratch repo use the plumbing editor (`.detach()`).
 
 ## What no check catches
 
-- **soru must never lose anyone's work.** Never force-push, never overwrite an upstream change to the target path it hasn't seen (exit `3` when unsure), and never download file contents outside the pushed folder (`tests/cli.rs` checks the scratch repository for this; extend it when you touch fetching or hashing).
+- **soru must never lose anyone's work.** Never force-push, never overwrite an upstream change to the target path it hasn't seen (exit `3` when unsure), and never download file contents outside the pushed folder (`tests/cli.rs` and `tests/native.rs` check the scratch repository for this; extend them when you touch fetching or hashing).
+- **Run both engines.** `just check` does. A behaviour change in one engine needs the same in the other.
+- **The command sandbox in some dev environments blocks the binary's network access** (the native engine times out at 30 s, while curl and git work). Real-host runs need it off.
 - **Tests that run git must be hermetic.** Use the helpers in `tests/common/mod.rs`: no global or system config, a fixed identity.
 - **Run the binary,** not only the tests. Try `just soru push --dry-run …` and a real push against a local bare remote, and check the exit code.
 - **Keep this file true.** If it describes something that no longer matches the code, fix it in the same change.

@@ -9,7 +9,7 @@
 [![Downloads](https://img.shields.io/crates/d/soru.svg)](https://crates.io/crates/soru)
 [![CI](https://github.com/anistark/soru/actions/workflows/ci.yml/badge.svg)](https://github.com/anistark/soru/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![MSRV](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org)
+[![MSRV](https://img.shields.io/badge/rust-1.95%2B-orange.svg)](https://www.rust-lang.org)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)
 
 **Push a folder into any Git repo at an exact path, without cloning it.**
@@ -26,7 +26,7 @@ soru fetches the tip commit's trees (never the files), grafts your folder in at 
 
 You have a folder (generated docs, a report, an agent's output, one package of a monorepo) and you want it at `some/path` in a repo you can push to. Today that means cloning the whole repo, copying the folder in, committing and pushing. For a big repo, or a CI job, or an agent in a throwaway sandbox, that's a lot of downloading for one folder.
 
-On the Linux kernel repository (97k files), soru gets ready to push in about 3 seconds after downloading 3 MB. A `git clone --depth=1` downloads 300 MB and takes minutes.
+On the Linux kernel repository (97k files), soru gets ready to push in about 3 seconds after downloading 3 MB, or 25 KB with the native engine. A `git clone --depth=1` downloads 300 MB and takes minutes.
 
 ## Install
 
@@ -42,7 +42,9 @@ cargo install soru
 cargo install --git https://github.com/anistark/soru
 ```
 
-Either way you need Rust 1.85 or newer. soru needs git 2.34 or newer on your `PATH`. It uses your git credentials (SSH keys, credential helpers) to talk to the host.
+Either way you need Rust 1.95 or newer.
+
+By default soru runs git 2.34 or newer from your `PATH`, with your git credentials (SSH keys, credential helpers). With `--engine native` it doesn't need git at all: see [Engines](#engines).
 
 ## Usage
 
@@ -132,6 +134,32 @@ This pushes to a `soru/data/reports` branch (started from the target branch) and
 - If the host refuses a push because the branch is protected, soru says so and prints the same command with `--pr` added.
 - In a tracked folder, a review push compares with what's on that branch. A reviewer's fixup there is kept, never overwritten. The folder's sync with the target branch doesn't change until the change lands there.
 
+## Engines
+
+soru talks to Git in one of two ways, picked with `--engine` (or `SORU_ENGINE`):
+
+- **`git`** (the default) runs the git on your `PATH`. It downloads the tip commit and every folder listing in it, but no file contents: 3 MB for the Linux kernel.
+- **`native`** is built into soru (on [gitoxide](https://github.com/GitoxideLabs/gitoxide)), so push, pull and status work on a machine without git. It downloads only the folder listings on the way to your path, so the download depends on how deep the path is, not on how big the repository is:
+
+  | Linux kernel, path depth | 1 | 2 | 4 | 6 |
+  |---|---|---|---|---|
+  | `--engine git` | 3 MB | 3 MB | 3 MB | 3 MB |
+  | `--engine native` | 3 KB | 6 KB | 12 KB | 25 KB |
+
+```sh
+soru --engine native push ./reports anistark/soru:data/reports
+export SORU_ENGINE=native                # or for every command
+```
+
+With the native engine:
+
+- **HTTPS credentials** come from `SORU_TOKEN`, then the host's usual variable (`GH_TOKEN` or `GITHUB_TOKEN`, `GITLAB_TOKEN` or `CI_JOB_TOKEN`, `FORGEJO_TOKEN` or `GITEA_TOKEN`), then the login of `gh` or `glab` if they're installed. soru never sends a token over plain `http://`.
+- **SSH remotes** use your `ssh` command, keys and agent.
+- **`pull --merge` and `--sign` still need git.** soru says so if it's missing.
+- **Not read from git config:** credential helpers and `url.<base>.insteadOf` rewrites.
+
+The native engine will become the default in a later release.
+
 ## Target syntax
 
 ```
@@ -163,14 +191,16 @@ soru never overwrites a change it hasn't seen. For a tracked folder that's decid
 
 ## How it works
 
-A Git commit is a tree of trees addressed by hash. To replace one folder you only need the trees on the path to it. soru fetches the tip commit and its trees into a temporary bare repository (no file contents), hashes your folder with git, grafts it in at the path with `git fast-import`, and pushes the one new commit. Everything else is referenced by hash and never leaves the server.
+A Git commit is a tree of trees addressed by hash. To replace one folder you only need the trees on the path to it. soru fetches the tip commit and its trees into a temporary bare repository (no file contents), hashes your folder, grafts it in at the path, and pushes the one new commit. Everything else is referenced by hash and never leaves the server.
+
+The git engine fetches every tree of the tip commit and builds the commit with `git fast-import`. The native engine fetches one tree per level of the path, builds the commit itself, and sends it to the server as a compare-and-swap against the commit it built on, so a branch that moved in the meantime is never overwritten.
 
 ## Limitations
 
-- Needs `git` on the machine
+- The default engine needs `git` on the machine. The native engine needs it only for `pull --merge`, `--sign` and `file://` remotes
 - No Git LFS (soru refuses folders with LFS files), and submodules inside the pushed folder aren't kept
 - The target branch must already exist (use `--pr` or `--branch` for protected ones)
-- Downloads every tree of the tip commit, though no file contents
+- The git engine downloads every tree of the tip commit (no file contents). The native engine downloads only the trees on the path
 - Built and tested on Linux and macOS; Windows isn't supported yet
 
 ## Contributing

@@ -4,12 +4,80 @@
 //! one, or a test wrapper) can replace the git CLI without touching the push logic.
 
 pub mod git_cli;
+pub mod native;
 
 use std::collections::BTreeMap;
+use std::env;
 use std::fmt;
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::exit::Result;
+use crate::exit::{Failure, Result};
+
+/// Keep the scratch repository here instead of a temp dir, and don't delete it (debugging and
+/// tests).
+const SCRATCH_ENV: &str = "SORU_SCRATCH_DIR";
+
+/// An engine's scratch directory: removed on drop unless it was given through
+/// `SORU_SCRATCH_DIR`.
+pub(crate) struct Scratch {
+    pub path: PathBuf,
+    keep: bool,
+}
+
+impl Scratch {
+    /// `SORU_SCRATCH_DIR` if set, otherwise a fresh temp dir.
+    pub fn create() -> Result<Self> {
+        let scratch = match env::var_os(SCRATCH_ENV) {
+            Some(dir) if !dir.is_empty() => Self {
+                path: PathBuf::from(dir),
+                keep: true,
+            },
+            _ => Self {
+                path: unique_temp_dir(),
+                keep: false,
+            },
+        };
+        fs::create_dir_all(&scratch.path).map_err(|e| {
+            Failure::error(format!(
+                "couldn't create a scratch directory at {}: {e}",
+                scratch.path.display()
+            ))
+        })?;
+        Ok(scratch)
+    }
+
+    /// Where the scratch repository goes, cleared of any previous run's.
+    pub fn fresh_repo_dir(&self) -> Result<PathBuf> {
+        let git_dir = self.path.join("repo.git");
+        if git_dir.exists() {
+            fs::remove_dir_all(&git_dir).map_err(|e| {
+                Failure::error(format!("couldn't clear {}: {e}", git_dir.display()))
+            })?;
+        }
+        Ok(git_dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+fn unique_temp_dir() -> PathBuf {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    env::temp_dir().join(format!("soru-{}-{nanos}-{n}", std::process::id()))
+}
 
 /// The id of Git's empty tree, which every Git knows without storing it.
 pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -209,4 +277,53 @@ pub trait Engine {
 
     /// Which of `paths` (relative to `dir`) its `.soruignore` excludes.
     fn ignored(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>>;
+}
+
+/// Lets the CLI pick an engine at run time.
+impl Engine for Box<dyn Engine> {
+    fn default_branch(&mut self) -> Result<String> {
+        (**self).default_branch()
+    }
+    fn fetch_tip(&mut self, branch: &str) -> Result<Fetched> {
+        (**self).fetch_tip(branch)
+    }
+    fn branch_tip(&mut self, branch: &str) -> Result<Option<Fetched>> {
+        (**self).branch_tip(branch)
+    }
+    fn entry(&mut self, treeish: &Oid, path: &str) -> Result<Option<Entry>> {
+        (**self).entry(treeish, path)
+    }
+    fn write_dir(&mut self, dir: &Path, seed: Option<&Oid>) -> Result<DirTree> {
+        (**self).write_dir(dir, seed)
+    }
+    fn commit(&mut self, spec: &CommitSpec<'_>) -> Result<Oid> {
+        (**self).commit(spec)
+    }
+    fn identity(&mut self) -> Result<String> {
+        (**self).identity()
+    }
+    fn signs_by_default(&mut self) -> Result<bool> {
+        (**self).signs_by_default()
+    }
+    fn push(&mut self, commit: &Oid, branch: &str, options: &[String]) -> Result<PushOutcome> {
+        (**self).push(commit, branch, options)
+    }
+    fn changes(&mut self, from: Option<&Oid>, to: &Oid, path: Option<&str>) -> Result<Vec<Change>> {
+        (**self).changes(from, to, path)
+    }
+    fn tree_files(&mut self, tree: &Oid) -> Result<Files> {
+        (**self).tree_files(tree)
+    }
+    fn build_tree(&mut self, base: Option<&Oid>, updates: &[Update]) -> Result<Oid> {
+        (**self).build_tree(base, updates)
+    }
+    fn checkout(&mut self, files: &Files) -> Result<PathBuf> {
+        (**self).checkout(files)
+    }
+    fn merge(&mut self, base: &[u8], ours: &[u8], theirs: &[u8]) -> Result<(Vec<u8>, bool)> {
+        (**self).merge(base, ours, theirs)
+    }
+    fn ignored(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>> {
+        (**self).ignored(dir, paths)
+    }
 }

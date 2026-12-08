@@ -4,6 +4,13 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+- `--engine native` (or `SORU_ENGINE=native`): a Git implementation built into soru, so `push`, `pull` and `status` work on a machine without git. It downloads only the folder listings on the way to the target path: 25 KB instead of 3 MB, six folders deep in the Linux kernel. The git engine stays the default for now.
+- With the native engine, HTTPS credentials come from `SORU_TOKEN`, the host's token variable (`GH_TOKEN`/`GITHUB_TOKEN`, `GITLAB_TOKEN`/`CI_JOB_TOKEN`, `FORGEJO_TOKEN`/`GITEA_TOKEN`), or the `gh`/`glab` login. SSH remotes use your `ssh` setup.
+
+### Changed
+- Building soru needs Rust 1.95 or newer (was 1.85), for gitoxide.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added

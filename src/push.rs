@@ -599,6 +599,7 @@ mod tests {
 
     use super::*;
     use crate::engine::git_cli::GitCli;
+    use crate::engine::native::Native;
     use crate::engine::{DirTree, Entry, Fetched, Update};
     use crate::testutil::{BareRemote, HERMETIC, IDENTITY, Mirror, TempDir, seed, write};
 
@@ -629,10 +630,19 @@ mod tests {
         }
     }
 
-    /// A `GitCli` that runs `hook` right before each push, to simulate someone else pushing in
+    /// Which engine a test runs on.
+    #[derive(Clone, Copy, Debug)]
+    enum Which {
+        Git,
+        Native,
+    }
+
+    const ENGINES: [Which; 2] = [Which::Git, Which::Native];
+
+    /// An engine that runs `hook` right before each push, to simulate someone else pushing in
     /// between. Counts the pushes.
     struct Hooked<'a> {
-        inner: GitCli,
+        inner: Box<dyn Engine>,
         hook: Box<dyn FnMut(&str) + 'a>,
         pushes: u32,
     }
@@ -692,10 +702,18 @@ mod tests {
         }
     }
 
-    fn engine(url: &str, hermetic: bool) -> GitCli {
-        let vars = if hermetic { HERMETIC } else { IDENTITY };
-        vars.iter()
-            .fold(GitCli::new(url).unwrap(), |e, (k, v)| e.with_env(k, v))
+    fn engine(url: &str, hermetic: bool, which: Which) -> Box<dyn Engine> {
+        match which {
+            Which::Git => {
+                let vars = if hermetic { HERMETIC } else { IDENTITY };
+                Box::new(
+                    vars.iter()
+                        .fold(GitCli::new(url).unwrap(), |e, (k, v)| e.with_env(k, v)),
+                )
+            }
+            Which::Native if hermetic => Box::new(Native::isolated(url).unwrap()),
+            Which::Native => Box::new(Native::new(url).unwrap()),
+        }
     }
 
     fn target(url: &str, branch: &str, path: &str) -> Target {
@@ -730,6 +748,7 @@ mod tests {
     fn run_on(
         url: &str,
         hermetic: bool,
+        which: Which,
         req: &Request<'_>,
         before: Option<Box<dyn FnOnce() + '_>>,
     ) -> Result<Report> {
@@ -740,7 +759,7 @@ mod tests {
         };
         let mut once = before;
         let mut engine = Hooked {
-            inner: engine(url, hermetic),
+            inner: engine(url, hermetic, which),
             hook: Box::new(move |_| {
                 if let Some(f) = once.take() {
                     f();
@@ -753,7 +772,7 @@ mod tests {
 
     /// Every push scenario, against any remote soru can push to. It works on a fresh branch so
     /// it can run against a real host.
-    fn suite(url: &str, hermetic: bool) {
+    fn suite(url: &str, hermetic: bool, which: Which) {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -781,7 +800,14 @@ mod tests {
         let t = target(url, &branch, "data/reports");
 
         // replace
-        let report = run_on(url, hermetic, &request(&reports, &t, Mode::Replace), None).unwrap();
+        let report = run_on(
+            url,
+            hermetic,
+            which,
+            &request(&reports, &t, Mode::Replace),
+            None,
+        )
+        .unwrap();
         assert!(matches!(report.status, Status::Pushed { .. }));
         assert_eq!(Counts::of(&report.changes).describe(), "3 added, 1 deleted");
         let files = mirror.files(&branch);
@@ -801,19 +827,33 @@ mod tests {
         }
 
         // nothing to push
-        let report = run_on(url, hermetic, &request(&reports, &t, Mode::Replace), None).unwrap();
+        let report = run_on(
+            url,
+            hermetic,
+            which,
+            &request(&reports, &t, Mode::Replace),
+            None,
+        )
+        .unwrap();
         assert_eq!(report.status, Status::UpToDate);
 
         // overlay adds without deleting
         let extra = local.join("extra");
         write(&extra.join("more.txt"), "more\n");
-        run_on(url, hermetic, &request(&extra, &t, Mode::Overlay), None).unwrap();
+        run_on(
+            url,
+            hermetic,
+            which,
+            &request(&extra, &t, Mode::Overlay),
+            None,
+        )
+        .unwrap();
         let files = mirror.files(&branch);
         assert!(files.contains(&"data/reports/more.txt".to_string()));
         assert!(files.contains(&"data/reports/new.txt".to_string()));
 
         // add mode refuses an existing path
-        let err = run_on(url, hermetic, &request(&extra, &t, Mode::Add), None).unwrap_err();
+        let err = run_on(url, hermetic, which, &request(&extra, &t, Mode::Add), None).unwrap_err();
         assert_eq!(err.exit, Exit::Conflict);
 
         // someone pushes to another path in between: retry, both changes land
@@ -822,6 +862,7 @@ mod tests {
         let report = run_on(
             url,
             hermetic,
+            which,
             &request(&reports, &t, Mode::Replace),
             Some(Box::new(other)),
         )
@@ -836,6 +877,7 @@ mod tests {
         let err = run_on(
             url,
             hermetic,
+            which,
             &request(&reports, &t, Mode::Replace),
             Some(Box::new(theirs)),
         )
@@ -856,8 +898,10 @@ mod tests {
 
     #[test]
     fn suite_on_a_local_remote() {
-        let remote = BareRemote::new();
-        suite(&remote.url, true);
+        for which in ENGINES {
+            let remote = BareRemote::new();
+            suite(&remote.url, true, which);
+        }
     }
 
     /// Run with `SORU_TEST_REMOTE=<url of a throwaway repo> cargo test real_host -- --ignored`.
@@ -866,11 +910,19 @@ mod tests {
     #[ignore = "needs SORU_TEST_REMOTE, a throwaway repository you can push to"]
     fn real_host() {
         let url = env::var("SORU_TEST_REMOTE").expect("set SORU_TEST_REMOTE");
-        suite(&url, false);
+        for which in ENGINES {
+            suite(&url, false, which);
+        }
     }
 
     #[test]
     fn delete_confirmation() {
+        for which in ENGINES {
+            delete_confirmation_on(which);
+        }
+    }
+
+    fn delete_confirmation_on(which: Which) {
         let remote = BareRemote::new();
         let files: Vec<(String, &[u8])> = (0..12)
             .map(|i| (format!("out/f{i}.txt"), &b"x\n"[..]))
@@ -883,21 +935,27 @@ mod tests {
         let req = request(local.path(), &t, Mode::Replace);
 
         let mut ui = Quiet::new();
-        let err = run(&mut engine(&remote.url, true), &req, &mut ui).unwrap_err();
+        let err = run(&mut engine(&remote.url, true, which), &req, &mut ui).unwrap_err();
         assert_eq!(err.exit, Exit::Error);
         assert!(err.message.contains("refusing to delete 12 files"), "{err}");
 
         ui.answer = Some(false);
-        let err = run(&mut engine(&remote.url, true), &req, &mut ui).unwrap_err();
+        let err = run(&mut engine(&remote.url, true, which), &req, &mut ui).unwrap_err();
         assert!(err.message.contains("cancelled"));
 
         ui.answer = Some(true);
-        let report = run(&mut engine(&remote.url, true), &req, &mut ui).unwrap();
+        let report = run(&mut engine(&remote.url, true, which), &req, &mut ui).unwrap();
         assert!(matches!(report.status, Status::Pushed { .. }));
     }
 
     #[test]
     fn gives_up_when_the_branch_keeps_moving() {
+        for which in ENGINES {
+            gives_up_on(which);
+        }
+    }
+
+    fn gives_up_on(which: Which) {
         let remote = BareRemote::new();
         seed(&remote.url, "main", &[("a/x.txt", b"x\n")], true);
         let mirror = Mirror::new(&remote.url, true);
@@ -908,7 +966,7 @@ mod tests {
 
         let mut n = 0;
         let mut engine = Hooked {
-            inner: engine(&remote.url, true),
+            inner: engine(&remote.url, true, which),
             hook: Box::new(|branch| {
                 n += 1;
                 mirror.commit_on(branch, "elsewhere.txt", &format!("{n}\n"));
@@ -917,7 +975,10 @@ mod tests {
         };
         let err = run(&mut engine, &req, &mut Quiet::new()).unwrap_err();
         assert_eq!(err.exit, Exit::Error);
-        assert!(err.message.contains("gave up after 3 retries"), "{err}");
+        assert!(
+            err.message.contains("gave up after 3 retries"),
+            "{which:?}: {err}"
+        );
         assert_eq!(engine.pushes, MAX_RETRIES + 1);
     }
 }

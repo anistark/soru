@@ -20,7 +20,9 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 
+use crate::engine::Engine;
 use crate::engine::git_cli::{self, GitCli};
+use crate::engine::native::Native;
 use crate::exit::{Exit, Failure, Result};
 use crate::push::{Mode, Ui};
 use crate::state::State;
@@ -30,8 +32,42 @@ use crate::target::Target;
 #[derive(Parser)]
 #[command(name = "soru", version, about)]
 struct Cli {
+    /// Which Git implementation to use: `git` (the system git) or `native` (built in, no git
+    /// needed) [env: SORU_ENGINE] [default: git]
+    #[arg(long, global = true, value_enum, value_name = "ENGINE")]
+    engine: Option<EngineKind>,
+
     #[command(subcommand)]
     command: Command,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+enum EngineKind {
+    Git,
+    Native,
+}
+
+/// The engine from `--engine`, else `SORU_ENGINE`, else git.
+fn open_engine(kind: Option<EngineKind>, remote: &str) -> Result<Box<dyn Engine>> {
+    let kind = match kind {
+        Some(kind) => kind,
+        None => match std::env::var("SORU_ENGINE").unwrap_or_default().trim() {
+            "" | "git" => EngineKind::Git,
+            "native" => EngineKind::Native,
+            other => {
+                return Err(Failure::usage(format!(
+                    "SORU_ENGINE is `{other}`, but it can only be `git` or `native`"
+                )));
+            }
+        },
+    };
+    Ok(match kind {
+        EngineKind::Git => {
+            git_cli::check_version()?;
+            Box::new(GitCli::new(remote)?)
+        }
+        EngineKind::Native => Box::new(Native::new(remote)?),
+    })
 }
 
 #[derive(Subcommand)]
@@ -124,10 +160,11 @@ struct StatusArgs {
 }
 
 fn main() -> ExitCode {
-    let result = match Cli::parse().command {
-        Command::Push(args) => push(&args),
-        Command::Pull(args) => pull(&args),
-        Command::Status(args) => status(&args),
+    let cli = Cli::parse();
+    let result = match cli.command {
+        Command::Push(args) => push(&args, cli.engine),
+        Command::Pull(args) => pull(&args, cli.engine),
+        Command::Status(args) => status(&args, cli.engine),
     };
     match result {
         Ok(()) => Exit::Ok.into(),
@@ -204,7 +241,7 @@ fn tracks_elsewhere(dir: &Path, saved: &Target, given: &Target) -> Failure {
     ))
 }
 
-fn push(args: &PushArgs) -> Result<()> {
+fn push(args: &PushArgs, engine: Option<EngineKind>) -> Result<()> {
     let (dir, given) = split_args(args.dir.as_deref(), args.target.as_deref(), false)?;
     let dir = PathBuf::from(dir.unwrap_or_else(|| ".".into()));
     if !dir.is_dir() {
@@ -249,8 +286,7 @@ fn push(args: &PushArgs) -> Result<()> {
         .branch
         .clone()
         .or_else(|| args.pr.then(|| forge::review_branch(&target.path)));
-    git_cli::check_version()?;
-    let mut engine = GitCli::new(&target.remote)?;
+    let mut engine = open_engine(engine, &target.remote)?;
     let co_authors: Vec<String> = args
         .co_author
         .iter()
@@ -381,7 +417,7 @@ fn with_pr_command(mut failure: Failure) -> Failure {
     failure
 }
 
-fn pull(args: &PullArgs) -> Result<()> {
+fn pull(args: &PullArgs, engine: Option<EngineKind>) -> Result<()> {
     let (dir, given) = split_args(args.target.as_deref(), args.dir.as_deref(), true)?;
     let dir = match (dir, &given) {
         (Some(d), _) => PathBuf::from(d),
@@ -403,8 +439,7 @@ fn pull(args: &PullArgs) -> Result<()> {
             None => return Err(Failure::usage(format!("{} isn't a folder", dir.display()))),
         }
     };
-    git_cli::check_version()?;
-    let mut engine = GitCli::new(&target.remote)?;
+    let mut engine = open_engine(engine, &target.remote)?;
     let request = pull::Request {
         dir: &dir,
         target: &target,
@@ -446,14 +481,13 @@ fn pull(args: &PullArgs) -> Result<()> {
     Ok(())
 }
 
-fn status(args: &StatusArgs) -> Result<()> {
+fn status(args: &StatusArgs, engine: Option<EngineKind>) -> Result<()> {
     let dir = args.dir.clone().unwrap_or_else(|| PathBuf::from("."));
     if !dir.is_dir() {
         return Err(Failure::usage(format!("{} isn't a folder", dir.display())));
     }
     let Resolved { target, state, .. } = resolve(&dir, None)?;
-    git_cli::check_version()?;
-    let mut engine = GitCli::new(&target.remote)?;
+    let mut engine = open_engine(engine, &target.remote)?;
     let report = status::run(&mut engine, &dir, &target, state.as_ref(), &mut Terminal)?;
     print!("{}", output::render_status(&report));
     Ok(())
