@@ -9,13 +9,15 @@
     <span class="prompt-line"><span class="user">soru</span><span class="dim">@</span><span class="host">docs</span><span class="dim">:</span><span class="path">{{ page.url | shellPath }}</span><span class="dim">$</span><span class="cursor" aria-hidden="true"></span></span>
   </a>
   <div class="top-actions">
-    <button class="search-btn" type="button" data-action="search" aria-label="search the docs">
-      <span class="dim">search</span><kbd>/</kbd>
+    <button class="icon-btn" type="button" data-action="search" aria-label="search the docs" title="search (/ or ⌘K)">
+      {% icon "search" %}
     </button>
-    <button class="icon-btn" type="button" data-action="theme" aria-label="switch between dark and light">
-      <span class="theme-dark">◐ dark</span><span class="theme-light">◑ light</span>
+    <button class="icon-btn" type="button" data-action="theme" aria-label="switch between dark and light" title="switch theme">
+      <span class="theme-dark">{% icon "moon" %}</span><span class="theme-light">{% icon "sun" %}</span>
     </button>
-    <a class="icon-btn hide-sm" href="{{ site.repo }}" target="_blank" rel="noopener">github</a>
+    <a class="icon-btn" href="{{ site.repo }}" target="_blank" rel="noopener" aria-label="soru on GitHub" title="GitHub">
+      {% icon "github" %}
+    </a>
     <span class="version hide-sm">v{{ site.version }}</span>
   </div>
 </header>

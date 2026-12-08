@@ -319,9 +319,25 @@
   .menu-btn:hover {
     border-color: var(--green);
   }
-  .search-btn {
-    min-width: clamp(6rem, 14vw, 18rem);
-    justify-content: space-between;
+  .icon-btn {
+    justify-content: center;
+    width: 2.1rem;
+    height: 2.1rem;
+    padding: 0;
+    color: var(--dim);
+  }
+  .icon-btn:hover,
+  .icon-btn:focus-visible {
+    color: var(--fg);
+  }
+  .icon-btn .theme-dark,
+  .icon-btn .theme-light {
+    display: inline-flex;
+  }
+  .icon {
+    width: 1.15rem;
+    height: 1.15rem;
+    flex: none;
   }
   [data-theme="dark"] .theme-light,
   [data-theme="light"] .theme-dark {
@@ -343,9 +359,6 @@
   @media (max-width: 640px) {
     .hide-sm {
       display: none;
-    }
-    .search-btn {
-      min-width: 0;
     }
     .lights {
       display: none;
