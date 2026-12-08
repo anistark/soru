@@ -98,7 +98,18 @@ soru: pushed 1dcc2abe268f to main:data/reports (on top of ebb101e4c75e)
   https://github.com/anistark/soru-scratch/tree/main/data/reports
 ```
 
-`.gitignore` files inside your folder are honoured. The executable bit and symlinks are kept. Nested git repositories inside the folder are left out with a warning.
+`.gitignore` files inside your folder are honoured. The executable bit and symlinks are kept (a symlink is pushed as a link, never followed). Nested git repositories inside the folder are left out with a warning.
+
+### What gets committed
+
+soru commits what a careful clone, edit and commit would have:
+
+- **`.gitattributes` in your folder apply:** `text`, `eol`, `binary` and the rest, plus your `core.autocrlf`. A pull writes files with the line endings those rules ask for. Rules in `.gitattributes` files above the folder (say, the repository root) aren't read, since that would mean downloading files outside the folder; soru notes when there are any.
+- **Git LFS works without git-lfs.** Files your folder's `.gitattributes` mark `filter=lfs` are committed as LFS pointers, and their content goes to the LFS store first (HTTPS, or SSH through `git-lfs-authenticate`). A pull downloads them. If the upload fails, nothing is pushed.
+- **Submodules inside the target path are kept** as they are upstream, even in replace mode. soru doesn't check them out.
+- **A pull never writes through a symlink** in your folder, so it can't change files outside it.
+- **Names that differ only in case** (`notes.txt` and `NOTES.txt`) can't both exist on a case-insensitive file system (macOS and Windows by default). There, soru leaves them alone with a warning: not written by a pull, not pushed, never deleted upstream.
+- **SHA-256 repositories** aren't supported yet; soru says so and stops.
 
 In replace mode, soru asks before deleting more than 10 files upstream. Without a terminal (CI, agents) it refuses instead, until you pass `-y`.
 
@@ -198,7 +209,8 @@ The git engine fetches every tree of the tip commit and builds the commit with `
 ## Limitations
 
 - The default engine needs `git` on the machine. The native engine needs it only for `pull --merge`, `--sign` and `file://` remotes
-- No Git LFS (soru refuses folders with LFS files), and submodules inside the pushed folder aren't kept
+- Only the folder's own `.gitattributes` apply (LFS and line-ending rules at the repository root don't); submodules are kept but never checked out
+- No SHA-256 repositories yet
 - The target branch must already exist (use `--pr` or `--branch` for protected ones)
 - The git engine downloads every tree of the tip commit (no file contents). The native engine downloads only the trees on the path
 - Built and tested on Linux and macOS; Windows isn't supported yet

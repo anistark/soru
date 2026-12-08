@@ -366,13 +366,10 @@ impl Native {
         Ok(sig)
     }
 
-    /// Refuse folders with Git LFS files: pushing them would upload pointers without content.
-    fn refuse_lfs(&self, repo: &gix::Repository, paths: &[String]) -> Result<()> {
-        if !paths
-            .iter()
-            .any(|p| p.rsplit('/').next() == Some(".gitattributes"))
-        {
-            return Ok(());
+    /// Which of `paths` have `filter=lfs` by the `.gitattributes` in `repo`'s work tree.
+    fn lfs_in(&self, repo: &gix::Repository, paths: &[String]) -> Result<Vec<String>> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
         }
         let index = gix::index::State::new(SHA1);
         let mut stack = repo
@@ -395,14 +392,7 @@ impl Native {
                 lfs.push(path.clone());
             }
         }
-        if lfs.is_empty() {
-            return Ok(());
-        }
-        Err(
-            Failure::error("the folder has Git LFS files, which soru can't push yet")
-                .with_details(lfs.into_iter().take(10))
-                .with_hint("push this folder with git and git-lfs for now"),
-        )
+        Ok(lfs)
     }
 
     /// What `commit` needs that the server doesn't have, as a pack.
@@ -538,10 +528,21 @@ impl Engine for Native {
                 _ => {}
             }
         }
-        let paths: Vec<String> = files.iter().map(|(p, _)| p.clone()).collect();
-        self.refuse_lfs(&repo, &paths)?;
-        drop(repo);
-
+        let has_attributes = files
+            .iter()
+            .any(|(p, _)| p.rsplit('/').next() == Some(".gitattributes"));
+        let regular: Vec<String> = files
+            .iter()
+            .filter(|(_, is_link)| !is_link)
+            .map(|(p, _)| p.clone())
+            .collect();
+        let lfs_paths: std::collections::BTreeSet<String> = if has_attributes {
+            self.lfs_in(&repo, &regular)?.into_iter().collect()
+        } else {
+            Default::default()
+        };
+        let mut lfs = Vec::new();
+        let mut filters = Filters::new(&repo)?;
         let mut updates = Vec::with_capacity(files.len());
         for (path, is_link) in files {
             let full = dir.join(&path);
@@ -558,16 +559,29 @@ impl Engine for Native {
                 } else {
                     EntryKind::Blob
                 };
-                (kind, fs::read(&full).map_err(read)?)
+                if lfs_paths.contains(&path) {
+                    let (blob, pointer) = crate::lfs::clean(&full)?;
+                    if let Some(pointer) = pointer {
+                        lfs.push(crate::lfs::LocalObject {
+                            path: path.clone(),
+                            pointer,
+                        });
+                    }
+                    (kind, blob)
+                } else {
+                    let raw = fs::read(&full).map_err(read)?;
+                    (kind, filters.for_git(&repo, &path, raw)?)
+                }
             };
-            let blob = self
-                .repo
+            let blob = repo
                 .write_blob(&data)
                 .map_err(fail("hash a file"))?
                 .detach();
             self.created.insert(blob);
             updates.push((path, Some((kind, blob))));
         }
+        drop(filters);
+        drop(repo);
         let base = match seed {
             Some(seed) => {
                 let seed = id(seed)?;
@@ -580,6 +594,7 @@ impl Engine for Native {
         Ok(DirTree {
             oid: hex(tree),
             skipped,
+            lfs,
         })
     }
 
@@ -792,16 +807,32 @@ impl Engine for Native {
             .join(format!("checkout-{}", self.checkouts));
         fs::create_dir_all(&dest)
             .map_err(|e| Failure::error(format!("couldn't create a scratch folder: {e}")))?;
-        for (path, entry) in files {
-            if entry.kind != Kind::Blob {
-                continue;
-            }
+        // .gitattributes first, as stored: they decide how the other files are written.
+        let is_attributes = |p: &str| p.rsplit('/').next() == Some(".gitattributes");
+        let (attributes, rest): (Vec<_>, Vec<_>) = files
+            .iter()
+            .filter(|(_, e)| e.kind == Kind::Blob)
+            .partition(|(p, _)| is_attributes(p));
+        for (path, entry) in &attributes {
             let blob = self
                 .repo
                 .find_object(id(&entry.oid)?)
                 .map_err(fail("read a downloaded file"))?;
-            let target = dest.join(path);
-            write_file(&target, &entry.mode, &blob.data)
+            write_file(&dest.join(path), &entry.mode, &blob.data)
+                .map_err(|e| Failure::error(format!("couldn't write {path}: {e}")))?;
+        }
+        let repo = self.with_worktree(&dest)?;
+        let mut filters = Filters::new(&repo)?;
+        for (path, entry) in rest {
+            let blob = repo
+                .find_object(id(&entry.oid)?)
+                .map_err(fail("read a downloaded file"))?;
+            let data = if entry.mode == "120000" {
+                blob.data.clone()
+            } else {
+                filters.for_worktree(&repo, path, &blob.data)?
+            };
+            write_file(&dest.join(path), &entry.mode, &data)
                 .map_err(|e| Failure::error(format!("couldn't write {path}: {e}")))?;
         }
         Ok(dest)
@@ -811,6 +842,20 @@ impl Engine for Native {
         let cmd = self.git(git_cli::MERGE_ARGS, "merge files (pull --merge)")?;
         let dir = self.scratch.path.join("merge");
         git_cli::merge_file(cmd, &dir, base, ours, theirs)
+    }
+
+    fn lfs_paths(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let dir = fs::canonicalize(dir)
+            .map_err(|e| Failure::error(format!("couldn't open {}: {e}", dir.display())))?;
+        let repo = self.with_worktree(&dir)?;
+        self.lfs_in(&repo, paths)
+    }
+
+    fn http_credentials(&mut self, url: &str) -> Result<Option<(String, String)>> {
+        Ok(auth::credentials_for(url))
     }
 
     fn ignored(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>> {
@@ -838,6 +883,104 @@ impl Engine for Native {
             }
         }
         Ok(ignored)
+    }
+}
+
+/// gix's filter pipeline (`text`, `eol`, `ident`, `working-tree-encoding`, `core.autocrlf`,
+/// filter drivers) for a repository with a work tree, minus the `lfs` driver: soru does LFS
+/// itself.
+struct Filters {
+    pipeline: gix::filter::plumbing::Pipeline,
+    attributes: gix::worktree::Stack,
+}
+
+impl Filters {
+    fn new(repo: &gix::Repository) -> Result<Self> {
+        let index = gix::index::State::new(SHA1);
+        let attributes = repo
+            .attributes_only(
+                &index,
+                gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
+            )
+            .map_err(fail("read .gitattributes"))?
+            .detach();
+        let mut options =
+            gix::filter::Pipeline::options(repo).map_err(fail("read the filter settings"))?;
+        options.drivers.retain(|d| d.name != "lfs");
+        let context = repo
+            .command_context()
+            .map_err(fail("read the filter settings"))?;
+        Ok(Self {
+            pipeline: gix::filter::plumbing::Pipeline::new(context, SHA1, options),
+            attributes,
+        })
+    }
+
+    /// `data` (the file at `path`) as `git add` would store it.
+    fn for_git(&mut self, repo: &gix::Repository, path: &str, data: Vec<u8>) -> Result<Vec<u8>> {
+        use gix::filter::plumbing::pipeline::convert::ToGitOutcome;
+        let what = format!("apply .gitattributes to {path}");
+        let entry = self
+            .attributes
+            .at_path(Path::new(path), None, &repo.objects)
+            .map_err(fail(&what))?;
+        let outcome = self
+            .pipeline
+            .convert_to_git(
+                &data[..],
+                Path::new(path),
+                &mut |_, attrs| {
+                    entry.matching_attributes(attrs);
+                },
+                &mut |_| Ok(None),
+            )
+            .map_err(fail(&what))?;
+        let converted = match outcome {
+            ToGitOutcome::Unchanged(_) => None,
+            ToGitOutcome::Buffer(bytes) => Some(bytes.to_vec()),
+            ToGitOutcome::Process(mut read) => {
+                let mut out = Vec::new();
+                std::io::Read::read_to_end(&mut read, &mut out).map_err(fail(&what))?;
+                Some(out)
+            }
+        };
+        Ok(converted.unwrap_or(data))
+    }
+
+    /// `data` (stored at `path`) as a checkout would write it.
+    fn for_worktree(&mut self, repo: &gix::Repository, path: &str, data: &[u8]) -> Result<Vec<u8>> {
+        use gix::filter::plumbing::driver::apply::MaybeDelayed;
+        use gix::filter::plumbing::pipeline::convert::ToWorktreeOutcome;
+        let what = format!("apply .gitattributes to {path}");
+        let entry = self
+            .attributes
+            .at_entry(path, None, &repo.objects)
+            .map_err(fail(&what))?;
+        let outcome = self
+            .pipeline
+            .convert_to_worktree(
+                data,
+                path.as_bytes().as_bstr(),
+                &mut |_, attrs| {
+                    entry.matching_attributes(attrs);
+                },
+                Default::default(),
+            )
+            .map_err(fail(&what))?;
+        Ok(match outcome {
+            ToWorktreeOutcome::Unchanged(bytes) => bytes.to_vec(),
+            ToWorktreeOutcome::Buffer(bytes) => bytes.to_vec(),
+            ToWorktreeOutcome::Process(MaybeDelayed::Immediate(mut read)) => {
+                let mut out = Vec::new();
+                std::io::Read::read_to_end(&mut read, &mut out).map_err(fail(&what))?;
+                out
+            }
+            ToWorktreeOutcome::Process(MaybeDelayed::Delayed(_)) => {
+                return Err(Failure::error(format!(
+                    "a filter driver delayed {path}, which soru doesn't support"
+                )));
+            }
+        })
     }
 }
 

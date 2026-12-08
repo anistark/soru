@@ -1,9 +1,11 @@
 //! A smart-HTTP Git server for tests: `git http-backend` behind a tiny HTTP/1.1 front end, so
 //! the native engine can be tested over HTTP, with and without credentials.
 
+#![allow(dead_code)]
+
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -116,7 +118,7 @@ fn read_request(reader: &mut impl BufRead) -> std::io::Result<Request> {
 
 fn serve(
     stream: TcpStream,
-    root: &PathBuf,
+    root: &Path,
     password: Option<&str>,
     seen: &Mutex<Vec<String>>,
 ) -> std::io::Result<()> {
@@ -140,6 +142,10 @@ fn serve(
             }
         }
         seen.lock().unwrap().push(user.clone().unwrap());
+    }
+
+    if req.path.ends_with("/info/lfs/objects/batch") || req.path.starts_with("/lfs-store/") {
+        return lfs(&mut out, &req, root);
     }
 
     let mut cmd = Command::new("git");
@@ -215,6 +221,66 @@ fn serve(
     )?;
     out.write_all(body)?;
     out.flush()
+}
+
+/// A minimal Git LFS server: the batch API, plus uploads and downloads under `/lfs-store/`.
+fn lfs(out: &mut TcpStream, req: &Request, root: &Path) -> std::io::Result<()> {
+    let store = root.join("lfs-store");
+    std::fs::create_dir_all(&store)?;
+    let host = req.header("host").unwrap_or("127.0.0.1").to_string();
+    let reply = |out: &mut TcpStream, status: &str, kind: &str, body: &[u8]| {
+        write!(
+            out,
+            "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )?;
+        out.write_all(body)
+    };
+    if let Some(oid) = req.path.strip_prefix("/lfs-store/") {
+        let file = store.join(oid);
+        return match req.method.as_str() {
+            "PUT" => {
+                std::fs::write(&file, &req.body)?;
+                reply(out, "200 OK", "text/plain", b"")
+            }
+            "GET" => match std::fs::read(&file) {
+                Ok(bytes) => reply(out, "200 OK", "application/octet-stream", &bytes),
+                Err(_) => reply(out, "404 Not Found", "text/plain", b""),
+            },
+            _ => reply(out, "405 Method Not Allowed", "text/plain", b""),
+        };
+    }
+    let batch: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+    let operation = batch["operation"].as_str().unwrap_or_default().to_string();
+    let objects: Vec<serde_json::Value> = batch["objects"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|o| {
+            let oid = o["oid"].as_str().unwrap_or_default().to_string();
+            let href = format!("http://{host}/lfs-store/{oid}");
+            let have = store.join(&oid).exists();
+            match (operation.as_str(), have) {
+                ("upload", true) => serde_json::json!({"oid": oid, "size": o["size"]}),
+                ("upload", false) => serde_json::json!({
+                    "oid": oid, "size": o["size"],
+                    "actions": {"upload": {"href": href, "header": {"X-Test": "upload"}}}
+                }),
+                (_, true) => serde_json::json!({
+                    "oid": oid, "size": o["size"],
+                    "actions": {"download": {"href": href}}
+                }),
+                (_, false) => serde_json::json!({
+                    "oid": oid, "size": o["size"],
+                    "error": {"code": 404, "message": "Object does not exist"}
+                }),
+            }
+        })
+        .collect();
+    let body =
+        serde_json::to_vec(&serde_json::json!({"transfer": "basic", "objects": objects})).unwrap();
+    reply(out, "200 OK", "application/vnd.git-lfs+json", &body)
 }
 
 fn decode_base64(text: &str) -> Option<Vec<u8>> {

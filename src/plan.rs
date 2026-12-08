@@ -64,6 +64,22 @@ pub fn join(target: &str, rel: &str) -> String {
     format!("{target}/{rel}")
 }
 
+/// A byte count for people: `512 B`, `1.5 KB`, `3.2 MB`, `1.1 GB`.
+pub fn bytes(n: u64) -> String {
+    let units = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = n as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < units.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{n} B")
+    } else {
+        format!("{value:.1} {}", units[unit])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,6 +4,20 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+- Git LFS without git-lfs: files your folder's `.gitattributes` mark `filter=lfs` are committed as pointers (byte for byte as git-lfs writes them), and their content is uploaded to the LFS store first, over HTTPS or SSH. `soru pull` downloads them. Both engines.
+- soru notes when `.gitattributes` files above the folder exist, since only the folder's own rules apply.
+
+### Changed
+- The native engine now applies the folder's `.gitattributes` (`text`, `eol`, `binary`, filter drivers) and `core.autocrlf` like git does, when pushing and when pulling.
+- A pull applies the folder's `.gitattributes` to every file it writes, even when the `.gitattributes` file itself didn't change.
+- SHA-256 repositories are refused with a clear message instead of a confusing fetch error.
+
+### Fixed
+- A replace-mode push no longer deletes submodules inside the target path, and a tracked folder no longer keeps reporting submodules as "to pull".
+- `soru pull` no longer writes or deletes through a symlinked folder inside the folder (which could change files outside it).
+- On a case-insensitive file system (macOS and Windows by default), files whose names differ only in case (`notes.txt` and `NOTES.txt`) were pulled over each other, and the next push deleted one upstream. soru now leaves them alone, with a warning.
+
 ## [0.4.0] - 2026-12-09
 
 ### Added

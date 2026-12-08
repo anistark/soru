@@ -64,6 +64,14 @@ impl Auth {
     }
 }
 
+/// HTTPS credentials for `url` from the same sources (the LFS store asks for them too).
+pub fn credentials_for(url: &str) -> Option<(String, String)> {
+    let user = gix::url::parse(gix::bstr::BStr::new(url))
+        .ok()
+        .and_then(|u| u.user().map(String::from));
+    Auth::new(url).credentials(user.as_deref())
+}
+
 /// Token variables to try, with the username a variable implies (if any).
 fn variables(forge: Option<Forge>, host: &str) -> Vec<(&'static str, Option<&'static str>)> {
     let mut vars = vec![("SORU_TOKEN", None)];

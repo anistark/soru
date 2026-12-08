@@ -64,7 +64,17 @@ pub fn run<E: Engine>(
     };
     let Some(state) = state else {
         // Untracked: what a v0.1 push in replace mode would change.
-        report.to_push = engine.changes(upstream_tree.as_ref(), &tree.oid, None)?;
+        let result = match &upstream_tree {
+            Some(up) => {
+                let files = engine.tree_files(&tree.oid)?;
+                let kept = crate::push::keep_submodules(engine, &tree.oid, &files, up)?;
+                let upstream = engine.tree_files(up)?;
+                let clashing = crate::push::case_collisions(dir, &[&files, &upstream], ui);
+                crate::push::keep_upstream_at(engine, &kept, &clashing, &upstream)?
+            }
+            None => tree.oid.clone(),
+        };
+        report.to_push = engine.changes(upstream_tree.as_ref(), &result, None)?;
         return Ok(report);
     };
 
@@ -83,7 +93,11 @@ pub fn run<E: Engine>(
         .into_iter()
         .collect();
     let ignored: BTreeSet<String> = engine.ignored(dir, &all)?.into_iter().collect();
-    let decision = sync::decide(&local, &base, &upstream, false, &|p| ignored.contains(p));
+    let subs = sync::submodules(&[&base, &upstream]);
+    let clashing = crate::push::case_collisions(dir, &[&local, &base, &upstream], ui);
+    let decision = sync::decide(&local, &base, &upstream, false, &|p| {
+        ignored.contains(p) || subs.contains(p) || clashing.contains(p)
+    });
     report.base = Some(Oid::new(&state.base));
     report.to_push = decision.send_changes(&upstream);
     report.to_pull = decision.take_changes(&local);

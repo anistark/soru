@@ -315,6 +315,28 @@ impl Mirror {
         self.git(&["push", "-q", "origin", &format!("HEAD:refs/heads/{branch}")]);
     }
 
+    /// Add a submodule entry (a gitlink to `commit`) at `path` on `branch` and push it.
+    pub fn add_submodule(&self, branch: &str, path: &str, commit: &str) {
+        let rev = self.fetch(branch);
+        self.git(&["checkout", "-q", "-B", "work", &rev]);
+        self.git(&[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{commit},{path}"),
+        ]);
+        self.git(&["commit", "-q", "-m", &format!("add submodule {path}")]);
+        self.git(&["push", "-q", "origin", &format!("HEAD:refs/heads/{branch}")]);
+    }
+
+    /// The object id at `path` on `branch`.
+    pub fn oid(&self, branch: &str, path: &str) -> String {
+        let rev = self.fetch(branch);
+        self.git(&["rev-parse", &format!("{rev}:{path}")])
+            .trim()
+            .to_string()
+    }
+
     pub fn delete_branch(&self, branch: &str) {
         self.git(&["push", "-q", "origin", "--delete", branch]);
     }

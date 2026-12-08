@@ -26,6 +26,19 @@ use crate::exit::{Exit, Failure, Result};
 /// The oldest git soru is tested with.
 pub const MIN_GIT: (u32, u32) = (2, 34);
 
+/// Turn off a configured `git-lfs` filter driver (`git lfs install` sets one globally): soru
+/// turns LFS files into pointers, and downloads them, itself. Empty commands mean "no filter".
+const LFS_OFF: &[&str] = &[
+    "-c",
+    "filter.lfs.clean=",
+    "-c",
+    "filter.lfs.smudge=",
+    "-c",
+    "filter.lfs.process=",
+    "-c",
+    "filter.lfs.required=false",
+];
+
 /// Inherited variables that would point git somewhere other than the scratch repository.
 const GIT_LOCATION_VARS: &[&str] = &[
     "GIT_WORK_TREE",
@@ -124,7 +137,9 @@ impl GitCli {
     /// A git command that sees `dir` as its work tree, with the scratch index.
     fn worktree_cmd(&self, dir: &Path, args: &[&str]) -> Command {
         let mut cmd = Command::new("git");
-        cmd.arg(format!("--work-tree={}", dir.display())).args(args);
+        cmd.args(LFS_OFF)
+            .arg(format!("--work-tree={}", dir.display()))
+            .args(args);
         self.prepare(&mut cmd);
         cmd.current_dir(dir).env("GIT_INDEX_FILE", &self.index);
         cmd
@@ -201,71 +216,78 @@ impl GitCli {
         Ok(index)
     }
 
-    /// Nested Git repositories in the folder, which `git add` would record as submodules (or
-    /// refuse, when they have no commit). Uses git's own view, so ignored folders don't count.
-    fn nested_repos(&self, dir: &Path) -> Result<Vec<String>> {
-        let out = self.run(
-            self.worktree_cmd(dir, &["ls-files", "--others", "--exclude-standard", "-z"]),
-            "list the folder's files",
-        )?;
-        Ok(split_nul(&out)
-            .filter_map(|entry| entry.strip_suffix('/'))
-            .filter(|d| dir.join(d).join(".git").exists())
-            .map(String::from)
-            .collect())
+    /// Every file in the folder that isn't ignored, and nested repositories as `dir/`. Listed
+    /// against an empty index, so an overlay's seeded entries don't hide local files.
+    fn folder_files(&self, dir: &Path) -> Result<Vec<String>> {
+        let empty = self.scratch.path.join("index-empty");
+        let mut cmd = self.worktree_cmd(dir, &["ls-files", "--others", "--exclude-standard", "-z"]);
+        cmd.env("GIT_INDEX_FILE", &empty);
+        let out = self.run(cmd, "list the folder's files")?;
+        Ok(split_nul(&out).map(String::from).collect())
     }
 
-    /// Refuse folders with Git LFS files: pushing them would upload pointers without content.
-    fn refuse_lfs(&self, dir: &Path) -> Result<()> {
-        let out = self.run(
-            self.worktree_cmd(dir, &["ls-files", "-z"]),
-            "list the folder's files",
-        )?;
-        let paths: Vec<&str> = split_nul(&out).collect();
-        if !paths
-            .iter()
-            .any(|p| p.rsplit('/').next() == Some(".gitattributes"))
-        {
-            return Ok(());
+    /// Which of `paths` have `filter=lfs` by `dir`'s `.gitattributes`.
+    fn lfs_in(&self, dir: &Path, paths: &[&str]) -> Result<Vec<String>> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
         }
-        let mut cmd =
-            self.worktree_cmd(dir, &["check-attr", "-z", "--cached", "--stdin", "filter"]);
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| Failure::error(format!("couldn't run git check-attr: {e}")))?;
         let mut input = Vec::new();
-        for p in &paths {
+        for p in paths {
             input.extend_from_slice(p.as_bytes());
             input.push(0);
         }
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(&input)
-                .map_err(|e| Failure::error(format!("couldn't run git check-attr: {e}")))?;
-        }
-        let out = child
-            .wait_with_output()
-            .map_err(|e| Failure::error(format!("couldn't run git check-attr: {e}")))?;
+        let cmd = self.worktree_cmd(dir, &["check-attr", "-z", "--stdin", "filter"]);
+        let out = run_with_input(cmd, &input, "read .gitattributes")?;
         if !out.status.success() {
             return Err(git_failure("read .gitattributes", &out.stderr));
         }
         let fields: Vec<&str> = split_nul(&out.stdout).collect();
-        let lfs: Vec<String> = fields
+        Ok(fields
             .chunks(3)
             .filter(|t| t.len() == 3 && t[2] == "lfs")
             .map(|t| t[0].to_string())
-            .collect();
-        if lfs.is_empty() {
-            return Ok(());
+            .collect())
+    }
+
+    /// Store the LFS files at `paths` as pointers in the scratch index (`git add` skipped them).
+    fn add_pointers(&self, dir: &Path, paths: &[String]) -> Result<Vec<crate::lfs::LocalObject>> {
+        let mut objects = Vec::new();
+        let mut info = Vec::new();
+        for path in paths {
+            let full = dir.join(path);
+            let (blob, pointer) = crate::lfs::clean(&full)?;
+            let out = run_with_input(
+                self.cmd(&["hash-object", "-w", "--stdin"]),
+                &blob,
+                "store an LFS pointer",
+            )?;
+            if !out.status.success() {
+                return Err(git_failure("store an LFS pointer", &out.stderr));
+            }
+            let oid = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let mode = if is_executable(&full) {
+                "100755"
+            } else {
+                "100644"
+            };
+            info.extend_from_slice(format!("{mode} {oid}\t{path}").as_bytes());
+            info.push(0);
+            if let Some(pointer) = pointer {
+                objects.push(crate::lfs::LocalObject {
+                    path: path.clone(),
+                    pointer,
+                });
+            }
         }
-        Err(
-            Failure::error("the folder has Git LFS files, which soru can't push yet")
-                .with_details(lfs.into_iter().take(10))
-                .with_hint("push this folder with git and git-lfs for now"),
-        )
+        if !info.is_empty() {
+            let mut cmd = self.cmd(&["update-index", "-z", "--add", "--index-info"]);
+            cmd.env("GIT_INDEX_FILE", &self.index);
+            let out = run_with_input(cmd, &info, "add LFS pointers")?;
+            if !out.status.success() {
+                return Err(git_failure("add LFS pointers", &out.stderr));
+            }
+        }
+        Ok(objects)
     }
 }
 
@@ -381,7 +403,29 @@ impl Engine for GitCli {
             self.run(cmd, "read the existing folder")?;
         }
         self.write_excludes(&dir)?;
-        let skipped = self.nested_repos(&dir)?;
+        let listed = self.folder_files(&dir)?;
+        let skipped: Vec<String> = listed
+            .iter()
+            .filter_map(|entry| entry.strip_suffix('/'))
+            .filter(|d| dir.join(d).join(".git").exists())
+            .map(String::from)
+            .collect();
+        let files: Vec<&str> = listed
+            .iter()
+            .map(String::as_str)
+            .filter(|p| !p.ends_with('/'))
+            .collect();
+        let has_attributes = files
+            .iter()
+            .any(|p| p.rsplit('/').next() == Some(".gitattributes"));
+        let lfs: Vec<String> = if has_attributes {
+            self.lfs_in(&dir, &files)?
+                .into_iter()
+                .filter(|p| !fs::symlink_metadata(dir.join(p)).is_ok_and(|m| m.is_symlink()))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let removal = if seed.is_some() {
             "--ignore-removal"
         } else {
@@ -389,12 +433,13 @@ impl Engine for GitCli {
         };
         let excludes: Vec<String> = skipped
             .iter()
+            .chain(&lfs)
             .map(|d| format!(":(exclude,literal){d}"))
             .collect();
         let mut args = vec!["add", removal, "--", "."];
         args.extend(excludes.iter().map(String::as_str));
         self.run(self.worktree_cmd(&dir, &args), "hash the folder")?;
-        self.refuse_lfs(&dir)?;
+        let lfs = self.add_pointers(&dir, &lfs)?;
         let mut args = vec!["write-tree"];
         if seed.is_some() {
             // Seeded entries point at blobs that were never downloaded, on purpose.
@@ -406,6 +451,7 @@ impl Engine for GitCli {
         Ok(DirTree {
             oid: Oid::new(String::from_utf8_lossy(&tree).trim()),
             skipped,
+            lfs,
         })
     }
 
@@ -586,12 +632,9 @@ impl Engine for GitCli {
         let index = self.fresh_index("index-checkout")?;
         // read-tree -u fetches every missing blob in the tree in one request.
         let mut cmd = Command::new("git");
-        cmd.arg(format!("--work-tree={}", dest.display())).args([
-            "read-tree",
-            "-m",
-            "-u",
-            tree.as_str(),
-        ]);
+        cmd.args(LFS_OFF)
+            .arg(format!("--work-tree={}", dest.display()))
+            .args(["read-tree", "-m", "-u", tree.as_str()]);
         self.prepare(&mut cmd);
         cmd.env("GIT_INDEX_FILE", &index);
         self.run(cmd, "download the files")?;
@@ -603,10 +646,41 @@ impl Engine for GitCli {
         merge_file(self.cmd(MERGE_ARGS), &dir, base, ours, theirs)
     }
 
+    fn lfs_paths(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let dir = fs::canonicalize(dir)
+            .map_err(|e| Failure::error(format!("couldn't open {}: {e}", dir.display())))?;
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        self.lfs_in(&dir, &paths)
+    }
+
+    fn http_credentials(&mut self, url: &str) -> Result<Option<(String, String)>> {
+        let mut cmd = self.cmd(&["credential", "fill"]);
+        cmd.env("GIT_TERMINAL_PROMPT", "0");
+        let out = run_with_input(
+            cmd,
+            format!("url={url}\n\n").as_bytes(),
+            "ask git for credentials",
+        )?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let field = |key: &str| {
+            text.lines()
+                .find_map(|l| l.strip_prefix(key).map(String::from))
+        };
+        Ok(field("username=").zip(field("password=")))
+    }
+
     fn ignored(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>> {
         if paths.is_empty() || !dir.join(".soruignore").exists() {
             return Ok(Vec::new());
         }
+        let dir = &fs::canonicalize(dir)
+            .map_err(|e| Failure::error(format!("couldn't open {}: {e}", dir.display())))?;
         self.write_excludes(dir)?;
         let mut input = Vec::new();
         for p in paths {
@@ -621,6 +695,17 @@ impl Engine for GitCli {
             _ => Err(git_failure("read .soruignore", &out.stderr)),
         }
     }
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o100 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(_path: &Path) -> bool {
+    false
 }
 
 /// Clear inherited git locations and point git at `git_dir`, with stable messages.
@@ -749,6 +834,9 @@ fn git_failure(what: &str, stderr: &[u8]) -> Failure {
 /// everything else (network, unexpected) exits 1.
 fn remote_failure(remote: &str, what: &str, stderr: &[u8]) -> Failure {
     let lines = stderr_lines(stderr);
+    if lines.iter().any(|l| l.contains("mismatched algorithms")) {
+        return super::sha256_unsupported(remote);
+    }
     if is_refusal(&lines.join("\n")) {
         Failure::new(
             Exit::Rejected,

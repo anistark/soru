@@ -20,7 +20,7 @@ test *args:
 
 # Run the end-to-end tests on the native engine (pass a filter to run some)
 test-native *args:
-    SORU_ENGINE=native cargo test --test cli --test sync --test review {{args}}
+    SORU_ENGINE=native cargo test --test cli --test sync --test review --test fidelity {{args}}
 
 # Format the code
 format:

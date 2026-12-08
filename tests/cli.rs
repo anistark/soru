@@ -385,10 +385,16 @@ fn leaves_out_nested_repositories() {
     );
 }
 
+/// A pointer must never reach the branch unless its object is in the LFS store.
+#[cfg(unix)]
 #[test]
-fn refuses_git_lfs_files() {
+fn a_failed_lfs_upload_pushes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
     let (remote, mirror) = spike_remote();
     let before = mirror.tip("main");
+    let store = remote.dir.join("lfs");
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o555)).unwrap();
     let tmp = TempDir::new("lfs");
     write(
         &tmp.join("out/.gitattributes"),
@@ -400,8 +406,9 @@ fn refuses_git_lfs_files() {
         p(&tmp.join("out")),
         &format!("{}@main:out", remote.url),
     ]);
+    std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(run.code, 1, "{}", run.stderr);
-    assert!(run.stderr.contains("Git LFS"), "{}", run.stderr);
+    assert!(run.stderr.contains("couldn't store"), "{}", run.stderr);
     assert!(run.stderr.contains("model.bin"), "{}", run.stderr);
     assert_eq!(mirror.tip("main"), before);
 }

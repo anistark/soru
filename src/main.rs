@@ -1,6 +1,8 @@
+mod case;
 mod engine;
 mod exit;
 mod forge;
+mod lfs;
 mod output;
 mod plan;
 mod pull;

@@ -13,7 +13,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::engine::{Change, ChangeKind, Entry, Files, Update};
+use crate::engine::{Change, ChangeKind, Entry, Files, Kind, Update};
 
 /// A file changed on both sides, differently.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,6 +70,17 @@ fn changes(updates: &[Update], against: &Files) -> Vec<Change> {
             },
             path: path.clone(),
         })
+        .collect()
+}
+
+/// Paths that are submodules (gitlinks) on any side. soru never checks them out, so they're
+/// left exactly as upstream has them: skip them in [`decide`].
+pub fn submodules(sides: &[&Files]) -> BTreeSet<String> {
+    sides
+        .iter()
+        .flat_map(|files| files.iter())
+        .filter(|(_, e)| e.kind == Kind::Commit)
+        .map(|(p, _)| p.clone())
         .collect()
 }
 

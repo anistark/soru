@@ -77,6 +77,13 @@ fn mentions_auth(lines: &[String]) -> bool {
     })
 }
 
+/// Whether the server says its objects use SHA-256 (`object-format=sha256`).
+fn is_sha256(caps: &gix::protocol::transport::client::Capabilities) -> bool {
+    caps.capability("object-format")
+        .and_then(|c| c.value().map(|v| v == "sha256"))
+        .unwrap_or(false)
+}
+
 /// An error and its causes, one per line, without repeats.
 pub fn chain(e: &dyn std::error::Error) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
@@ -105,6 +112,9 @@ impl Upload {
             &mut gix::progress::Discard,
         )
         .map_err(|e| remote_failure(remote, "fetch", &e))?;
+        if is_sha256(&handshake.capabilities) {
+            return Err(crate::engine::sha256_unsupported(remote));
+        }
         if handshake.server_protocol_version != Protocol::V2 {
             return Err(Failure::error(format!(
                 "{remote} doesn't speak Git protocol v2, which the native engine needs"
@@ -257,6 +267,9 @@ pub fn push(remote: &str, req: &PushRequest<'_>) -> Result<PushReport> {
         &mut gix::progress::Discard,
     )
     .map_err(|e| fail(&e))?;
+    if is_sha256(&handshake.capabilities) {
+        return Err(crate::engine::sha256_unsupported(remote));
+    }
     let advertised = handshake
         .refs
         .as_deref()

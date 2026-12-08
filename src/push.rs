@@ -12,9 +12,11 @@ use std::path::Path;
 use clap::ValueEnum;
 
 use crate::engine::{
-    Change, CommitSpec, EMPTY_TREE, Engine, Fetched, Files, Kind, Oid, PushOutcome,
+    Change, ChangeKind, CommitSpec, DirTree, EMPTY_TREE, Engine, Fetched, Files, Kind, Oid,
+    PushOutcome, Update,
 };
 use crate::exit::{Exit, Failure, Result};
+use crate::lfs::{self, LocalObject};
 use crate::plan::{self, Counts};
 use crate::state::{self, Config, State};
 use crate::sync::{self, Conflict};
@@ -138,6 +140,7 @@ pub fn run<E: Engine>(engine: &mut E, req: &Request<'_>, ui: &mut dyn Ui) -> Res
              downloaded"
         ));
     }
+    note_outer_attributes(engine, &fetched.tip, path, ui)?;
     let up = look(engine, fetched.tip, path)?;
     if let (Mode::Add, Some(entry)) = (req.mode, &up.current) {
         return Err(Failure::new(
@@ -335,8 +338,19 @@ impl Context<'_> {
     }
 }
 
+/// A [`Ui`] that says nothing (for repeats of a check that already warned).
+pub struct Quiet;
+
+impl Ui for Quiet {
+    fn info(&mut self, _message: &str) {}
+    fn warn(&mut self, _message: &str) {}
+    fn confirm(&mut self, _question: &str) -> Option<bool> {
+        None
+    }
+}
+
 /// Hash the folder (without seeding), warning about left-out nested repositories.
-fn hash_folder<E: Engine>(engine: &mut E, dir: &Path, ui: &mut dyn Ui) -> Result<Oid> {
+fn hash_folder<E: Engine>(engine: &mut E, dir: &Path, ui: &mut dyn Ui) -> Result<DirTree> {
     let tree = engine.write_dir(dir, None)?;
     for skipped in &tree.skipped {
         ui.warn(&format!(
@@ -351,7 +365,137 @@ fn hash_folder<E: Engine>(engine: &mut E, dir: &Path, ui: &mut dyn Ui) -> Result
             ),
         );
     }
-    Ok(tree.oid)
+    Ok(tree)
+}
+
+/// Upload the LFS files among `changes` (added or modified) before the commit that points at
+/// them is pushed.
+fn upload_lfs<E: Engine>(
+    engine: &mut E,
+    ctx: &Context<'_>,
+    objects: &[LocalObject],
+    changes: &[Change],
+    ui: &mut dyn Ui,
+) -> Result<()> {
+    let changed: BTreeSet<&str> = changes
+        .iter()
+        .filter(|c| c.kind != ChangeKind::Deleted)
+        .map(|c| c.path.as_str())
+        .collect();
+    let send: Vec<(lfs::Pointer, std::path::PathBuf)> = objects
+        .iter()
+        .filter(|o| changed.contains(o.path.as_str()))
+        .map(|o| (o.pointer.clone(), ctx.req.dir.join(&o.path)))
+        .collect();
+    if send.is_empty() {
+        return Ok(());
+    }
+    let bytes: u64 = send.iter().map(|(p, _)| p.size).sum();
+    ui.info(&format!(
+        "uploading {} to Git LFS ({})",
+        plan::files(send.len()),
+        plan::bytes(bytes)
+    ));
+    let refname = format!("refs/heads/{}", ctx.branch);
+    let mut credentials = |url: &str| engine.http_credentials(url);
+    lfs::upload(&ctx.req.target.remote, &refname, &send, &mut credentials)?;
+    Ok(())
+}
+
+/// Say so when folders above `path` have `.gitattributes` files: soru applies only the folder's
+/// own (their contents would be files outside the folder), so LFS or line-ending rules there
+/// don't apply. Reads trees only.
+pub fn note_outer_attributes<E: Engine>(
+    engine: &mut E,
+    tip: &Oid,
+    path: &str,
+    ui: &mut dyn Ui,
+) -> Result<()> {
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    let mut found = Vec::new();
+    for depth in 0..parts.len() {
+        let candidate = match depth {
+            0 => ".gitattributes".to_string(),
+            _ => format!("{}/.gitattributes", parts[..depth].join("/")),
+        };
+        if engine.entry(tip, &candidate)?.is_some() {
+            found.push(candidate);
+        }
+    }
+    if !found.is_empty() {
+        ui.info(&format!(
+            "note: soru applies only this folder's .gitattributes, not {} (LFS or line-ending \
+             rules there don't apply to it)",
+            found.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+/// On a case-insensitive file system, the paths (on any side) whose names differ only in case
+/// from another: soru leaves them alone. Warns when there are any.
+pub fn case_collisions(dir: &Path, sides: &[&Files], ui: &mut dyn Ui) -> BTreeSet<String> {
+    if !crate::case::ignores_case(dir) {
+        return BTreeSet::new();
+    }
+    let all: BTreeSet<&String> = sides.iter().flat_map(|files| files.keys()).collect();
+    let found = crate::case::collisions(all);
+    if !found.is_empty() {
+        let list: Vec<&str> = found.iter().map(String::as_str).collect();
+        ui.warn(&format!(
+            "left alone, because their names differ only in case and this folder's file \
+             system can't tell them apart: {}",
+            list.join(", ")
+        ));
+    }
+    found
+}
+
+/// `tree` with the paths in `keep` set back to what `upstream` has (or removed, where upstream
+/// has nothing): an untracked push never changes paths it can't represent locally.
+pub fn keep_upstream_at<E: Engine>(
+    engine: &mut E,
+    tree: &Oid,
+    keep: &BTreeSet<String>,
+    upstream: &Files,
+) -> Result<Oid> {
+    if keep.is_empty() {
+        return Ok(tree.clone());
+    }
+    let updates: Vec<Update> = keep
+        .iter()
+        .map(|p| (p.clone(), upstream.get(p).cloned()))
+        .collect();
+    engine.build_tree(Some(tree), &updates)
+}
+
+/// `tree` (the folder, listed in `files`) plus the submodules `upstream` has where the folder
+/// has nothing: a folder can't hold a submodule, so replacing must not delete one.
+pub fn keep_submodules<E: Engine>(
+    engine: &mut E,
+    tree: &Oid,
+    files: &Files,
+    upstream: &Oid,
+) -> Result<Oid> {
+    let theirs = engine.tree_files(upstream)?;
+    let occupied = |path: &str| {
+        files.keys().any(|p| {
+            p == path
+                || p.strip_prefix(path).is_some_and(|r| r.starts_with('/'))
+                || path
+                    .strip_prefix(p.as_str())
+                    .is_some_and(|r| r.starts_with('/'))
+        })
+    };
+    let keep: Vec<Update> = theirs
+        .into_iter()
+        .filter(|(p, e)| e.kind == Kind::Commit && !occupied(p))
+        .map(|(p, e)| (p, Some(e)))
+        .collect();
+    if keep.is_empty() {
+        return Ok(tree.clone());
+    }
+    engine.build_tree(Some(tree), &keep)
 }
 
 /// v0.1: the path becomes the folder (replace), gains its files (overlay), or is created (add).
@@ -362,12 +506,19 @@ fn untracked<E: Engine>(
     ui: &mut dyn Ui,
 ) -> Result<(Report, Files)> {
     let req = ctx.req;
-    let local_tree = hash_folder(engine, req.dir, ui)?;
+    let hashed = hash_folder(engine, req.dir, ui)?;
+    let local_tree = hashed.oid.clone();
     let local = engine.tree_files(&local_tree)?;
-    let tree = match (req.mode, &up.tree) {
+    let mut tree = match (req.mode, &up.tree) {
         (Mode::Overlay, Some(existing)) => engine.write_dir(req.dir, Some(existing))?.oid,
+        (Mode::Replace, Some(existing)) => keep_submodules(engine, &local_tree, &local, existing)?,
         _ => local_tree,
     };
+    if let Some(existing) = up.tree.clone() {
+        let upstream = engine.tree_files(&existing)?;
+        let clashing = case_collisions(req.dir, &[&local, &upstream], ui);
+        tree = keep_upstream_at(engine, &tree, &clashing, &upstream)?;
+    }
     if up.tree.as_ref() == Some(&tree) {
         return Ok((ctx.report(Status::UpToDate, &up, Vec::new()), local));
     }
@@ -378,6 +529,7 @@ fn untracked<E: Engine>(
     if req.mode == Mode::Replace && !req.yes {
         confirm_deletes(&changes, ctx.branch, ctx.path, ui)?;
     }
+    upload_lfs(engine, ctx, &hashed.lfs, &changes, ui)?;
 
     let start = up.current.clone();
     let mut retries = 0;
@@ -450,7 +602,8 @@ fn tracked<E: Engine>(
         ));
     }
 
-    let local_tree = hash_folder(engine, req.dir, ui)?;
+    let hashed = hash_folder(engine, req.dir, ui)?;
+    let local_tree = hashed.oid.clone();
     let local = engine.tree_files(&local_tree)?;
     let overlay = req.mode == Mode::Overlay;
     let mut retries = 0;
@@ -469,7 +622,15 @@ fn tracked<E: Engine>(
             .ignored(req.dir, &all.into_iter().collect::<Vec<_>>())?
             .into_iter()
             .collect();
-        let decision = sync::decide(&local, base, &upstream, overlay, &|p| ignored.contains(p));
+        let subs = sync::submodules(&[base, &upstream]);
+        let clashing = if retries == 0 {
+            case_collisions(req.dir, &[&local, base, &upstream], ui)
+        } else {
+            case_collisions(req.dir, &[&local, base, &upstream], &mut Quiet)
+        };
+        let decision = sync::decide(&local, base, &upstream, overlay, &|p| {
+            ignored.contains(p) || subs.contains(p) || clashing.contains(p)
+        });
         if !decision.conflicts.is_empty() {
             return Err(conflict_failure(ctx, &decision.conflicts));
         }
@@ -492,6 +653,7 @@ fn tracked<E: Engine>(
             if req.mode == Mode::Replace && !req.yes {
                 confirm_deletes(&changes, ctx.branch, ctx.path, ui)?;
             }
+            upload_lfs(engine, ctx, &hashed.lfs, &changes, ui)?;
         }
         let tree = engine.build_tree(up.tree.as_ref(), &decision.send)?;
         if tree.as_str() == EMPTY_TREE {
@@ -600,7 +762,7 @@ mod tests {
     use super::*;
     use crate::engine::git_cli::GitCli;
     use crate::engine::native::Native;
-    use crate::engine::{DirTree, Entry, Fetched, Update};
+    use crate::engine::{Entry, Fetched};
     use crate::testutil::{BareRemote, HERMETIC, IDENTITY, Mirror, TempDir, seed, write};
 
     /// Records messages; answers questions with `answer`.
@@ -699,6 +861,12 @@ mod tests {
         }
         fn ignored(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>> {
             self.inner.ignored(dir, paths)
+        }
+        fn lfs_paths(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>> {
+            self.inner.lfs_paths(dir, paths)
+        }
+        fn http_credentials(&mut self, url: &str) -> Result<Option<(String, String)>> {
+            self.inner.http_credentials(url)
         }
     }
 

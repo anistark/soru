@@ -16,6 +16,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::exit::{Failure, Result};
 
+/// A remote whose objects use SHA-256 ids.
+pub fn sha256_unsupported(remote: &str) -> Failure {
+    Failure::error(format!(
+        "{remote} is a SHA-256 repository, which soru doesn't support yet"
+    ))
+    .with_hint("push to it with git for now")
+}
+
 /// Keep the scratch repository here instead of a temp dir, and don't delete it (debugging and
 /// tests).
 const SCRATCH_ENV: &str = "SORU_SCRATCH_DIR";
@@ -200,6 +208,8 @@ pub struct DirTree {
     pub oid: Oid,
     /// Nested Git repositories that were left out, relative to the folder.
     pub skipped: Vec<String>,
+    /// Git LFS files, stored in the tree as pointers: what an upload must send.
+    pub lfs: Vec<crate::lfs::LocalObject>,
 }
 
 /// What [`Engine::commit`] builds.
@@ -277,6 +287,13 @@ pub trait Engine {
 
     /// Which of `paths` (relative to `dir`) its `.soruignore` excludes.
     fn ignored(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>>;
+
+    /// Which of `paths` (relative to `dir`) are Git LFS files by `dir`'s `.gitattributes`
+    /// (`filter=lfs`).
+    fn lfs_paths(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>>;
+
+    /// A username and password for an HTTPS URL of the remote (for the LFS store), if any.
+    fn http_credentials(&mut self, url: &str) -> Result<Option<(String, String)>>;
 }
 
 /// Lets the CLI pick an engine at run time.
@@ -325,5 +342,11 @@ impl Engine for Box<dyn Engine> {
     }
     fn ignored(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>> {
         (**self).ignored(dir, paths)
+    }
+    fn lfs_paths(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>> {
+        (**self).lfs_paths(dir, paths)
+    }
+    fn http_credentials(&mut self, url: &str) -> Result<Option<(String, String)>> {
+        (**self).http_credentials(url)
     }
 }

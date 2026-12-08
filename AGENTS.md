@@ -19,7 +19,7 @@ Every command works in a throwaway bare repository in the OS temp dir (deleted a
 - **`GitCli`** (`git_cli.rs`): `git fetch --depth=1 --filter=blob:none` (every tree of the tip), `git add` to hash, `fast-import` to commit, `git push --porcelain`.
 - **`Native`** (`native/`): gix 0.91 over protocol v2, with a scratch repo that is a real bare repo (so `SORU_SCRATCH_DIR` and git-based test checks work).
   - **Lazy fetching**, like a partial clone: the tip commit with `filter tree:0` + `deepen 1`, each tree on the path with `filter tree:0` (exactly that tree), a folder's whole subtree with `filter blob:none` when its files are listed, and blobs in one request for a pull. Without filter support it fetches the whole snapshot once.
-  - **Folder hashing** uses gix's dirwalk with the folder as the scratch repo's work tree (same ignore rules as git, `info/exclude` holds `/.soru/` and `.soruignore`). LFS is refused through gix's attribute stack.
+  - **Folder hashing** uses gix's dirwalk with the folder as the scratch repo's work tree (same ignore rules as git, `info/exclude` holds `/.soru/` and `.soruignore`), and gix's filter pipeline (`Filters`, the `lfs` driver removed) for `text`/`eol`/drivers and `core.autocrlf`. Checkouts convert to the work tree the same way.
   - **Push** is soru's own (`native/wire.rs`; gix can't push): a pack of objects this run created that the server doesn't have, sent to receive-pack with the commit it was built on as the old value. The server compare-and-swaps; an advertised value that differs, or `ng … failed to update ref`, is Stale. Other `ng` lines are refusals with the side-band messages.
   - **Credentials** (`native/auth.rs`, only on an HTTP 401): `SORU_TOKEN`, then `GH_TOKEN`/`GITHUB_TOKEN` (or the `GH_ENTERPRISE_` ones), `GITLAB_TOKEN`/`CI_JOB_TOKEN`, `FORGEJO_TOKEN`/`GITEA_TOKEN`, then `gh auth token` / `glab config get token`. Never over plain `http://` (gix refuses; soru exits 2 with a hint). SSH goes through the system `ssh`.
   - **Still needs git:** `pull --merge` (`git merge-file`) and `--sign` (`git commit-tree -S`), run against the scratch repo with a clear error when git is missing. `file://` remotes spawn `git-upload-pack` / `git-receive-pack`.
@@ -42,7 +42,7 @@ Every command works in a throwaway bare repository in the OS temp dir (deleted a
 ### Push (`src/push.rs`)
 
 1. Look up the path with `git ls-tree`. `add` mode stops with exit 3 if something is there (and ignores state).
-2. Hash the folder: `git add` into a temporary index with the folder as work tree, then `git write-tree`. `.gitignore` and `.soruignore` apply; the executable bit and symlinks are kept. Nested git repositories are left out with a warning. Folders with Git LFS files are refused. An empty result is refused.
+2. Hash the folder: `git add` into a temporary index with the folder as work tree, then `git write-tree`. `.gitignore`, `.soruignore` and the folder's `.gitattributes` apply; the executable bit and symlinks are kept. Nested git repositories are left out with a warning. LFS files are left out of `git add` and stored as pointers (see Fidelity). An empty result is refused. Then note `.gitattributes` files above the path (`push::note_outer_attributes`, trees only).
 3. **Tracked:** refuse while `state.conflicts` has a file with markers or a `.soru/theirs/` copy (exit 3). Then decide against `git ls-tree -r` of upstream. Any conflict means exit 3 with a `soru pull --merge` hint. Otherwise build the result tree from upstream's plus the "send" entries (`update-index --index-info`, `write-tree --missing-ok`).
 4. **Untracked (v0.1):** replace uses the folder's tree, overlay seeds the index with the existing subtree, add creates.
 5. Nothing to send means "nothing to push", exit 0. `--dry-run` prints the change list and exits 0. Replace mode deleting more than 10 files asks first (stdin and stderr both a TTY), or refuses with exit 1 without a TTY, unless `-y`.
@@ -52,6 +52,16 @@ Every command works in a throwaway bare repository in the OS temp dir (deleted a
    - **Untracked:** compare the entry at the path; unchanged means rebuild and retry, changed means exit 3.
    - Either way, 3 retries at most.
    - A host refusal (hook, protected branch, auth) exits 4 with the host's message.
+
+### Fidelity (v0.5)
+
+- **Attributes:** only the folder's own `.gitattributes` (owner's rule: no file contents outside the folder). git: `git add` and `read-tree -u` with `LFS_OFF` (`-c filter.lfs.*=` empties, so a global git-lfs install never runs). Native: `Filters` in `native/mod.rs`. Pull always puts the folder's upstream `.gitattributes` in the checkout, but copies only the files it decided to take.
+- **LFS** (`src/lfs.rs`): paths with `filter=lfs` by the folder's attributes (`Engine::lfs_paths`). `lfs::clean` makes the pointer as git-lfs does (empty files and existing pointers stay as they are). `write_dir` returns `DirTree.lfs`; push uploads changed objects before its first push attempt (`push::upload_lfs`), so a failed upload pushes nothing. Pull replaces placed pointer files (`pull::download_lfs`); an LFS file in conflict is handled like a binary one, and its `.soru/theirs/` copy is downloaded.
+  - **Stores:** `https://…/repo.git/info/lfs` batch API (`basic` transfer), credentials only after a 401 from `Engine::http_credentials` (git: `git credential fill` with `GIT_TERMINAL_PROMPT=0`; native: the token sources), never over plain `http://`. SSH: `ssh host git-lfs-authenticate <path> <op>` with the path bare when plain (GitHub rejects a quoted one), else the HTTPS address. `file://`: git-lfs's local layout `<repo>/lfs/objects/aa/bb/<oid>`.
+- **Submodules:** upstream gitlinks inside the path are kept. Untracked replace adds them back (`push::keep_submodules`, also used by status); tracked decisions skip gitlink paths (`sync::submodules`).
+- **Symlinks:** pull checks every parent of a path it writes or deletes (`pull::inside`) and refuses to go through a symlink.
+- **Case collisions** (`src/case.rs`): when the folder's file system ignores case (`case::ignores_case` probes it), paths on any side whose names (or folder names) differ only in case are left alone, with a warning (`push::case_collisions`). Tracked decisions skip them; untracked pushes set them back to upstream (`push::keep_upstream_at`); a first pull doesn't write them. Case-sensitive file systems see no change.
+- **SHA-256:** refused with `engine::sha256_unsupported` (git: "mismatched algorithms"; native: `object-format=sha256` in the handshake).
 
 ### Review flows (`--branch`, `--pr`; `src/forge.rs`)
 
@@ -84,7 +94,7 @@ Summaries go to stdout (with a web link for GitHub, GitLab and Codeberg). Progre
 
 ### Exit codes (`src/exit.rs`)
 
-`0` done, or nothing to do · `1` error (network, git missing, refused deletion, unreadable state, signing failed, pull request not opened, unexpected) · `2` usage (bad arguments, target, folder, `--author`, no saved target, pull into a non-empty untracked folder or with a different target, `--pr` on an unknown host, an `http://` remote that wants a token, a bad `SORU_ENGINE`) · `3` conflict (changed on both sides, unresolved files, path exists in `add` mode, or a pull left files to resolve) · `4` refused by the host.
+`0` done, or nothing to do · `1` error (network, git missing, refused deletion, unreadable state, signing failed, pull request not opened, an LFS transfer failed, a pull would write through a symlink, a SHA-256 repository, unexpected) · `2` usage (bad arguments, target, folder, `--author`, no saved target, pull into a non-empty untracked folder or with a different target, `--pr` on an unknown host, an `http://` remote that wants a token, a bad `SORU_ENGINE`) · `3` conflict (changed on both sides, unresolved files, path exists in `add` mode, or a pull left files to resolve) · `4` refused by the host.
 
 ### Target syntax: `<remote>[@<branch>]:<path>` (`src/target.rs`)
 
@@ -110,6 +120,8 @@ src/push.rs              push: Request, Mode, Ui trait, Report, run(), tracked a
 src/pull.rs              pull: first pull, tracked update, --merge
 src/status.rs            status
 src/forge.rs             host detection, web and compare links, pull requests through gh / glab / tea
+src/case.rs              names that differ only in case: file-system probe and collision grouping
+src/lfs.rs               Git LFS: pointers, the batch API (upload, download, verify), SSH authenticate, file:// stores
 src/sync.rs              the three-way decision (pure, unit-tested)
 src/state.rs             .soru/config.toml and state.toml (serde + toml), versioned
 src/engine/mod.rs        Engine trait and its types (Oid, Entry, Files, Update, Change, Fetched, PushOutcome), Scratch
@@ -125,9 +137,10 @@ tests/cli.rs             end-to-end tests of push against local bare remotes
 tests/sync.rs            end-to-end tests of pull, status and tracked pushes (incl. two people taking turns)
 tests/review.rs          --branch, --pr (with a fake gh on PATH), protected branches, signing, trailers, -o
 tests/native.rs          native only: path-only fetching, pull downloads, HTTP without git on PATH, auth refusals
+tests/fidelity.rs        v0.5: submodules, file/folder swaps, symlinks, case collisions, SHA-256, .gitattributes, LFS; compared with real git and git-lfs commits
 tests/common/mod.rs      test helpers (hermetic git, bare remotes, mirrors); also the unit tests' `testutil`
 tests/common/bin.rs      running the soru binary (integration tests only)
-tests/common/http.rs     a smart-HTTP server (`git http-backend` behind a tiny HTTP front, optional basic auth)
+tests/common/http.rs     a smart-HTTP server (`git http-backend` behind a tiny HTTP front, optional basic auth) and a minimal LFS batch server
 justfile                 dev commands (`just --list`)
 assets/logo/             logo files (generated; don't edit the SVGs by hand)
 .github/workflows/ci.yml just check and an MSRV 1.95 build, both on Ubuntu
@@ -142,7 +155,7 @@ Every git call goes through the `Engine` trait, so `push.rs`, `pull.rs` and `sta
 ```sh
 just check                    # what CI runs: fmt --check, clippy -D warnings, tests, then the end-to-end tests on native
 just test conflict            # tests whose name matches a filter
-just test-native conflict     # the end-to-end tests with SORU_ENGINE=native
+just test-native conflict     # the end-to-end tests (cli, sync, review, fidelity) with SORU_ENGINE=native
 just format                   # format the code
 just soru push --dry-run ./some-dir owner/repo@main:some/path   # soru from source, args passed as is
 just publish --dry-run        # checks, then cargo publish; releases happen only this way, by the owner
@@ -162,7 +175,7 @@ Planned and finished work lives in `plan/ROADMAP.md`, with the vision in `plan/o
 
 ## Conventions
 
-- Rust edition 2024, MSRV 1.95 (set by gix 0.91). Keep dependencies few, and justify each new one; today there are four: clap, serde, toml and gix (the native engine).
+- Rust edition 2024, MSRV 1.95 (set by gix 0.91). Keep dependencies few, and justify each new one; today there are six: clap, serde, toml, gix (the native engine), reqwest (already in gix's tree; LFS transfers) and serde_json (the LFS batch API).
 - Clippy clean with `-D warnings`; rustfmt defaults.
 - Unit tests live next to the code in a `#[cfg(test)] mod tests`.
 - Errors are a `Failure` with an exit code, a message, detail lines and a hint saying what to do next.
@@ -186,6 +199,7 @@ Planned and finished work lives in `plan/ROADMAP.md`, with the vision in `plan/o
 - **soru must never lose anyone's work.** Never force-push, never overwrite an upstream change to the target path it hasn't seen (exit `3` when unsure), and never download file contents outside the pushed folder (`tests/cli.rs` and `tests/native.rs` check the scratch repository for this; extend them when you touch fetching or hashing).
 - **Run both engines.** `just check` does. A behaviour change in one engine needs the same in the other.
 - **The command sandbox in some dev environments blocks the binary's network access** (the native engine times out at 30 s, while curl and git work). Real-host runs need it off.
+- **Compare with real git.** `tests/fidelity.rs` builds the tree git (and git-lfs) would commit in a clone and checks soru pushes exactly that. Keep new file-handling behaviour under such a comparison.
 - **Tests that run git must be hermetic.** Use the helpers in `tests/common/mod.rs`: no global or system config, a fixed identity.
 - **Run the binary,** not only the tests. Try `just soru push --dry-run …` and a real push against a local bare remote, and check the exit code.
 - **Keep this file true.** If it describes something that no longer matches the code, fix it in the same change.
