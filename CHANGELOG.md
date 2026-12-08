@@ -4,6 +4,8 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
 ### Added
 - `soru pull <target> [dir]` downloads just one folder of a repository, without cloning it (one batched download of that folder's files).
 - Folders are now tracked: every pull and push records, in `<dir>/.soru/`, where the folder goes and what it last synced with. Inside a tracked folder, a bare `soru push`, `soru pull` or `soru status` is enough.
