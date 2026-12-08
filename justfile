@@ -1,4 +1,5 @@
 set shell := ["bash", "-cu"]
+set positional-arguments
 
 # List recipes
 default:
@@ -8,9 +9,10 @@ default:
 build:
     cargo build
 
-# Run the CLI, e.g. `just run push ./dir owner/repo@main:path`
-run *args:
-    cargo run -q -- {{args}}
+# Run soru from source, exactly like the installed command: `just soru --help`, `just soru push …`
+[no-exit-message]
+soru *args:
+    @cargo run -q -- "$@"
 
 # Run the tests (pass a filter to run some, e.g. `just test target`)
 test *args:
