@@ -1,6 +1,6 @@
 [package]
 name = "soru"
-version = "0.0.0" # becomes 0.1.0 for the first crates.io release
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Push a folder into any Git repo at an exact path, without cloning it"
