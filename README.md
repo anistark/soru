@@ -228,7 +228,7 @@ soru --json push ./site anistark/soru@main:docs
 ### GitHub Action
 
 ```yaml
-- uses: anistark/soru@v0.8.0
+- uses: anistark/soru@v0.9.0
   with:
     folder: site
     target: anistark/docs@main:soru

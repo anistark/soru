@@ -4,6 +4,10 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-10
+
+The release candidate for 1.0. From this release on, the commands, flags, `--json` output, error codes and the other parts on the stability page only grow. 1.0 follows after four weeks with no breaking change needed.
+
 ### Added
 - A [stability](https://anistark.github.io/soru/docs/reference/stability/) page: what's frozen from 0.9 on (commands, flags, environment variables, exit and error codes, `--json` fields, MCP tools, the Action's inputs and outputs, the files in `.soru/`), what isn't (text for people, the Rust library), and upgrading from 0.x: tracked folders need nothing.
 

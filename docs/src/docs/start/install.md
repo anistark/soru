@@ -91,9 +91,9 @@ That writes `soru.1` and one page per command (`soru-push.1`, `soru-pull.1`, and
 
 ```console
 $ soru --version
-soru 0.8.0
+soru 0.9.0
 
-Update available: 0.8.0 → 0.9.0
+Update available: 0.9.0 → 1.0.0
 To update, run: cargo install soru --locked
 What's new: https://anistark.github.io/soru/docs/reference/changelog/
 ```
