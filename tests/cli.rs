@@ -562,3 +562,55 @@ fn a_host_refusal_exits_4() {
     );
     assert_eq!(mirror.tip("main"), before);
 }
+
+/// A path can't be made through a file: that would delete the file, which nobody asked for.
+#[test]
+fn a_path_through_a_file_is_refused() {
+    let remote = BareRemote::new();
+    seed(
+        &remote.url,
+        "main",
+        &[("notes", b"a file\n"), ("docs/a.md", b"a\n")],
+        true,
+    );
+    let local = TempDir::new("blocked");
+    write(&local.join("x.md"), "x\n");
+    let mirror = Mirror::new(&remote.url, true);
+    let tip = mirror.tip("main");
+
+    let run = soru(&[
+        "push",
+        p(local.path()),
+        &format!("{}@main:notes/deep/er", remote.url),
+    ]);
+    run.exits(3);
+    assert!(
+        run.stderr.contains("notes is a file upstream"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(mirror.tip("main"), tip, "nothing was pushed");
+    assert_eq!(mirror.show("main", "notes"), "a file\n");
+
+    let json = soru(&[
+        "--json",
+        "push",
+        p(local.path()),
+        &format!("{}@main:notes/x", remote.url),
+    ]);
+    json.exits(3);
+    assert!(
+        json.stdout.contains("\"code\":\"path-blocked\""),
+        "{}",
+        json.stdout
+    );
+
+    // The file itself can still be replaced, and a new path beside it is fine.
+    soru(&[
+        "push",
+        p(local.path()),
+        &format!("{}@main:docs/new/deep", remote.url),
+    ])
+    .ok();
+    assert_eq!(mirror.show("main", "docs/new/deep/x.md"), "x\n");
+}

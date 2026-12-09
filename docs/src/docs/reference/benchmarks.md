@@ -2,7 +2,7 @@
 title: "Benchmarks"
 description: "What soru downloads, against a shallow clone, by engine and path depth."
 section: reference
-order: 6
+order: 7
 ---
 
 ## Against a shallow clone

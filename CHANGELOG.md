@@ -4,10 +4,20 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Security
+- A pull no longer writes `.git/…` entries that a repository supplies (the native engine did, and git would act on such a folder), or upstream's `.soru/…` over soru's own record. Such paths, and `..`, are left alone in every direction, with a warning.
+- A password in the remote's address (`https://you:token@host/…`) is no longer shown in progress lines, errors, summaries or `--json`, and the copy saved in `.soru/config.toml` is readable only by you.
+- The temporary folder is always new and readable only by you. On a shared `/tmp` it used to be readable by others, and one prepared in advance would have been used.
+
+### Fixed
+- Pushing to a path that runs through a file upstream (`notes/x` where `notes` is a file) deleted that file. It's refused now, with exit 3 and the new error code `path-blocked`.
+- The git engine stops instead of silently deleting entries it can't hold (`.git/…` or `..` inside the path upstream). The native engine keeps them.
+
 ### Changed
 - `soru --help` (and bare `soru`) opens with a pixel wordmark and colours its headings, commands and flags on a terminal, and ends with a link to the docs. Piped help stays plain, `NO_COLOR` turns the colours off, and `--version` is still one line.
 
 ### Added
+- A [security and testing](https://anistark.github.io/soru/docs/reference/security/) page: what soru refuses to do with someone else's repository, how it treats secrets, and how it's tested (every transport, random cases, failures on purpose, hostile repositories).
 - The site has a landing page, and a web terminal at [/cli/](https://anistark.github.io/soru/cli/): click a command together from its arguments and options, and see what each one means and what soru prints. The docs moved under `/docs/`.
 - `soru --version` in a terminal says when a newer release is on crates.io, with the command to update. It gives up after two seconds and stays quiet offline. Piped, it prints only the version line. `SORU_NO_UPDATE_CHECK=1` turns it off.
 

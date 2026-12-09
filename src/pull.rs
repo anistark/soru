@@ -194,7 +194,7 @@ fn fresh<E: Engine>(
         .into_iter()
         .partition(|(_, e)| e.kind != Kind::Commit);
     report.skipped = skipped.into_keys().collect();
-    let clashing = crate::push::case_collisions(dir, &[&write], ui);
+    let clashing = crate::push::left_alone(dir, &[&write], ui);
     let write: Files = write
         .into_iter()
         .filter(|(p, _)| !clashing.contains(p))
@@ -243,7 +243,7 @@ fn update<E: Engine>(
     let ignored: std::collections::BTreeSet<String> =
         engine.ignored(dir, &all)?.into_iter().collect();
     let subs = sync::submodules(&[&base, upstream]);
-    let clashing = crate::push::case_collisions(dir, &[&local, &base, upstream], ui);
+    let clashing = crate::push::left_alone(dir, &[&local, &base, upstream], ui);
     let decision = sync::decide(&local, &base, upstream, false, &|p| {
         ignored.contains(p) || subs.contains(p) || clashing.contains(p)
     });
@@ -464,6 +464,10 @@ fn is_non_empty(dir: &Path) -> Result<bool> {
 /// `dir/path`, after checking that no folder on the way is a symbolic link: writing through
 /// one would put files outside the folder.
 fn inside(dir: &Path, path: &str) -> Result<PathBuf> {
+    // Left alone long before this (push::left_alone): checked again where it matters most.
+    if let Some(why) = crate::names::danger(path) {
+        return Err(Failure::error(format!("won't write {path}: {why}")));
+    }
     let mut at = dir.to_path_buf();
     let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
     for (i, part) in parts.iter().enumerate() {

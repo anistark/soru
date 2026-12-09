@@ -399,3 +399,91 @@ mod tests {
         }
     }
 }
+
+/// Properties of the target parser, checked on many random inputs.
+#[cfg(test)]
+mod props {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// A name for a path or branch segment: letters, digits and the punctuation git allows,
+    /// starting with a letter or digit (so never `.`, `..` or `.git`).
+    fn segment() -> impl Strategy<Value = String> {
+        "[A-Za-z0-9][A-Za-z0-9._ -]{0,8}".prop_map(|s| s.trim_end().to_string())
+    }
+
+    fn remote() -> impl Strategy<Value = (String, String)> {
+        ("[a-z][a-z0-9-]{0,8}", "[a-z][a-z0-9_.-]{0,8}").prop_flat_map(|(owner, repo)| {
+            let repo = repo.trim_end_matches('.').to_string();
+            prop_oneof![
+                Just((
+                    format!("{owner}/{repo}"),
+                    format!("https://github.com/{owner}/{repo}.git")
+                )),
+                Just((
+                    format!("https://example.com/{owner}/{repo}.git"),
+                    format!("https://example.com/{owner}/{repo}.git")
+                )),
+                Just((
+                    format!("git@example.com:{owner}/{repo}.git"),
+                    format!("git@example.com:{owner}/{repo}.git")
+                )),
+                Just((
+                    format!("ssh://git@example.com:2222/{owner}/{repo}.git"),
+                    format!("ssh://git@example.com:2222/{owner}/{repo}.git")
+                )),
+                Just((
+                    format!("file:///srv/{owner}/{repo}.git"),
+                    format!("file:///srv/{owner}/{repo}.git")
+                )),
+            ]
+        })
+    }
+
+    proptest! {
+        /// Whatever is typed, the parser answers: a target or an error, never a panic.
+        #[test]
+        fn any_input_gets_an_answer(input in "\\PC{0,60}") {
+            let _ = parse(&input);
+        }
+
+        /// The same for inputs made of the characters the syntax turns on.
+        #[test]
+        fn any_punctuation_gets_an_answer(input in "[a-z@:/.~\\\\ -]{0,40}") {
+            let _ = parse(&input);
+        }
+
+        /// A target built from its parts parses back into them, with or without a branch,
+        /// and with stray slashes around the path.
+        #[test]
+        fn a_target_parses_back_into_its_parts(
+            (written, expanded) in remote(),
+            branch in proptest::option::of(proptest::collection::vec("[a-z0-9][a-z0-9_-]{0,6}", 1..3)),
+            path in proptest::collection::vec(segment(), 1..5),
+            slashes: (bool, bool),
+        ) {
+            let branch = branch.map(|parts| parts.join("/"));
+            let joined = path.join("/");
+            let spelled = format!("{}{joined}{}", if slashes.0 { "/" } else { "" }, if slashes.1 { "/" } else { "" });
+            let input = match &branch {
+                Some(b) => format!("{written}@{b}:{spelled}"),
+                None => format!("{written}:{spelled}"),
+            };
+            let target = parse(&input);
+            prop_assert_eq!(target, Ok(Target { remote: expanded, branch, path: joined }), "{}", input);
+        }
+
+        /// A path the parser lets through can't leave the repository's tree or name git's
+        /// own folder.
+        #[test]
+        fn an_accepted_path_is_a_plain_path(input in "[a-zA-Z0-9@:/._\\\\ -]{0,40}") {
+            if let Ok(target) = parse(&input) {
+                prop_assert!(!target.path.is_empty());
+                for part in target.path.split('/') {
+                    prop_assert!(!part.is_empty() && part != "." && part != ".." && part != ".git", "{:?} from {:?}", target.path, input);
+                }
+                prop_assert!(!target.path.contains('\\'));
+            }
+        }
+    }
+}

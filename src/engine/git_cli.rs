@@ -297,6 +297,10 @@ impl GitCli {
 }
 
 impl Engine for GitCli {
+    fn keeps_any_name(&self) -> bool {
+        false
+    }
+
     fn default_branch(&mut self) -> Result<String> {
         let out = self.git_remote(
             &["ls-remote", "--symref", "origin", "HEAD"],

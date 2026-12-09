@@ -38,24 +38,34 @@ pub(crate) struct Scratch {
 
 impl Scratch {
     /// `SORU_SCRATCH_DIR` if set, otherwise a fresh temp dir.
+    ///
+    /// The temp dir holds the folder's files as git objects, and git runs in it, so it must
+    /// be soru's alone: made new (a name someone else made first is never used, since they
+    /// could have planted a repository in it) and readable only by this user.
     pub fn create() -> Result<Self> {
-        let scratch = match env::var_os(SCRATCH_ENV) {
-            Some(dir) if !dir.is_empty() => Self {
-                path: PathBuf::from(dir),
-                keep: true,
-            },
-            _ => Self {
-                path: unique_temp_dir(),
-                keep: false,
-            },
-        };
-        fs::create_dir_all(&scratch.path).map_err(|e| {
+        let fail = |path: &Path, e: std::io::Error| {
             Failure::error(format!(
                 "couldn't create a scratch directory at {}: {e}",
-                scratch.path.display()
+                path.display()
             ))
-        })?;
-        Ok(scratch)
+        };
+        if let Some(dir) = env::var_os(SCRATCH_ENV).filter(|d| !d.is_empty()) {
+            let path = PathBuf::from(dir);
+            fs::create_dir_all(&path).map_err(|e| fail(&path, e))?;
+            return Ok(Self { path, keep: true });
+        }
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        let mut tries = 0;
+        loop {
+            let path = unique_temp_dir();
+            match builder.create(&path) {
+                Ok(()) => return Ok(Self { path, keep: false }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 16 => tries += 1,
+                Err(e) => return Err(fail(&path, e)),
+            }
+        }
     }
 
     /// Where the scratch repository goes, cleared of any previous run's.
@@ -306,6 +316,13 @@ pub trait Engine {
     /// (`filter=lfs`).
     fn lfs_paths(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>>;
 
+    /// Whether this engine can build a tree that keeps entries git refuses to handle
+    /// (`.git/config`, `..`: see [`crate::names`]). The system git builds trees through its
+    /// index, which won't take them.
+    fn keeps_any_name(&self) -> bool {
+        true
+    }
+
     /// A username and password for an HTTPS URL of the remote (for the LFS store), if any.
     fn http_credentials(&mut self, url: &str) -> Result<Option<(String, String)>>;
 }
@@ -360,7 +377,35 @@ impl Engine for Box<dyn Engine> {
     fn lfs_paths(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>> {
         (**self).lfs_paths(dir, paths)
     }
+    fn keeps_any_name(&self) -> bool {
+        (**self).keeps_any_name()
+    }
     fn http_credentials(&mut self, url: &str) -> Result<Option<(String, String)>> {
         (**self).http_credentials(url)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The scratch directory is new, and on Unix nobody else can look into it.
+    #[test]
+    fn the_scratch_directory_is_private() {
+        if env::var_os(SCRATCH_ENV).is_some() {
+            return; // a directory the user chose is theirs to protect
+        }
+        let (a, b) = (Scratch::create().unwrap(), Scratch::create().unwrap());
+        assert_ne!(a.path, b.path);
+        assert!(a.path.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&a.path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+        let path = a.path.clone();
+        drop(a);
+        assert!(!path.exists(), "removed when the run ends");
     }
 }

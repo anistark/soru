@@ -24,3 +24,8 @@ serde_json = "1"
 [profile.release]
 lto = true
 strip = true
+
+[dev-dependencies]
+# Property tests (the three-way decision, target parsing, grafting). Tests only: nobody who
+# installs soru builds it.
+proptest = { version = "1", default-features = false, features = ["std"] }

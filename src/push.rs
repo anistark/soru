@@ -114,6 +114,36 @@ struct Upstream {
 
 fn look<E: Engine>(engine: &mut E, tip: Oid, path: &str) -> Result<Upstream> {
     let current = engine.entry(&tip, path)?;
+    if current.is_none() {
+        // A new path can only go below folders. If something on the way is a file, making
+        // the path would delete that file, which nobody asked for.
+        let parts: Vec<&str> = path.split('/').collect();
+        for depth in 1..parts.len() {
+            let above = parts[..depth].join("/");
+            match engine.entry(&tip, &above)? {
+                None => break,
+                Some(e) if e.kind == Kind::Tree => {}
+                Some(e) => {
+                    let what = if e.kind == Kind::Commit {
+                        "submodule"
+                    } else {
+                        "file"
+                    };
+                    return Err(Failure::coded(
+                        Code::PathBlocked,
+                        format!(
+                            "{above} is a {what} upstream, so {path} can't be made without \
+                             deleting it"
+                        ),
+                    )
+                    .with_hint(format!(
+                        "push to a path that doesn't go through {above}, or remove {above} \
+                         upstream first"
+                    )));
+                }
+            }
+        }
+    }
     let tree = current
         .as_ref()
         .filter(|e| e.kind == Kind::Tree)
@@ -445,23 +475,56 @@ pub fn note_outer_attributes<E: Engine>(
     Ok(())
 }
 
-/// On a case-insensitive file system, the paths (on any side) whose names differ only in case
-/// from another: soru leaves them alone. Warns when there are any.
-pub fn case_collisions(dir: &Path, sides: &[&Files], ui: &mut dyn Ui) -> BTreeSet<String> {
-    if !crate::case::ignores_case(dir) {
-        return BTreeSet::new();
-    }
+/// The paths (on any side) soru leaves alone: never written by a pull, never pushed, never
+/// deleted upstream. Two kinds, each with a warning when there are any:
+/// - names a checkout can't safely write (`.git/…`, `..`, `.soru/…`: see [`crate::names`]);
+/// - on a case-insensitive file system, names that differ only in case from another.
+pub fn left_alone(dir: &Path, sides: &[&Files], ui: &mut dyn Ui) -> BTreeSet<String> {
     let all: BTreeSet<&String> = sides.iter().flat_map(|files| files.keys()).collect();
-    let found = crate::case::collisions(all);
+    let mut found = crate::names::dangerous(all.iter().copied());
     if !found.is_empty() {
-        let list: Vec<&str> = found.iter().map(String::as_str).collect();
+        let list: Vec<String> = found
+            .iter()
+            .map(|p| format!("{p} ({})", crate::names::danger(p).unwrap_or_default()))
+            .collect();
         ui.warn(&format!(
-            "left alone, because their names differ only in case and this folder's file \
-             system can't tell them apart: {}",
+            "left alone, because writing them wouldn't be safe: {}",
             list.join(", ")
         ));
     }
+    if crate::case::ignores_case(dir) {
+        let clashing = crate::case::collisions(all);
+        if !clashing.is_empty() {
+            let list: Vec<&str> = clashing.iter().map(String::as_str).collect();
+            ui.warn(&format!(
+                "left alone, because their names differ only in case and this folder's file \
+                 system can't tell them apart: {}",
+                list.join(", ")
+            ));
+        }
+        found.extend(clashing);
+    }
     found
+}
+
+/// A push keeps the upstream entries soru leaves alone. If some of them have names git itself
+/// refuses to handle and the engine can't build a tree around them, stop: pushing would
+/// silently delete them.
+fn can_keep<E: Engine>(engine: &E, upstream: &Files, at: &str) -> Result<()> {
+    let list: Vec<&str> = upstream
+        .keys()
+        .filter(|p| crate::names::refused_by_git(p))
+        .map(String::as_str)
+        .collect();
+    if list.is_empty() || engine.keeps_any_name() {
+        return Ok(());
+    }
+    Err(Failure::error(format!(
+        "{at} holds names git refuses to handle, so the git engine can't push there without \
+         deleting them: {}",
+        list.join(", ")
+    ))
+    .with_hint("push with --engine native, which keeps them as they are"))
 }
 
 /// `tree` with the paths in `keep` set back to what `upstream` has (or removed, where upstream
@@ -529,7 +592,8 @@ fn untracked<E: Engine>(
     };
     if let Some(existing) = up.tree.clone() {
         let upstream = engine.tree_files(&existing)?;
-        let clashing = case_collisions(req.dir, &[&local, &upstream], ui);
+        let clashing = left_alone(req.dir, &[&local, &upstream], ui);
+        can_keep(engine, &upstream, &format!("{}:{}", ctx.branch, ctx.path))?;
         tree = keep_upstream_at(engine, &tree, &clashing, &upstream)?;
     }
     if up.tree.as_ref() == Some(&tree) {
@@ -637,10 +701,11 @@ fn tracked<E: Engine>(
             .collect();
         let subs = sync::submodules(&[base, &upstream]);
         let clashing = if retries == 0 {
-            case_collisions(req.dir, &[&local, base, &upstream], ui)
+            left_alone(req.dir, &[&local, base, &upstream], ui)
         } else {
-            case_collisions(req.dir, &[&local, base, &upstream], &mut Quiet)
+            left_alone(req.dir, &[&local, base, &upstream], &mut Quiet)
         };
+        can_keep(engine, &upstream, &format!("{}:{}", ctx.branch, ctx.path))?;
         let decision = sync::decide(&local, base, &upstream, overlay, &|p| {
             ignored.contains(p) || subs.contains(p) || clashing.contains(p)
         });

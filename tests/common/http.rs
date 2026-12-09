@@ -10,12 +10,26 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+/// Something going wrong with a push, on purpose (failure injection).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    None,
+    /// The connection drops as the pack arrives: the next push is never applied. Once.
+    DropBeforeApplying,
+    /// The push is applied, and the connection drops before the answer goes out. Once.
+    DropAfterApplying,
+    /// Fetching is open, but pushing wants a login (a token that expired, say). Stays on.
+    PushNeedsLogin,
+}
+
 /// A server for the bare repositories in a folder. Runs until the test process ends.
 pub struct HttpServer {
     /// `http://127.0.0.1:<port>`
     pub base: String,
     /// The usernames clients sent with an accepted password, in order.
     pub users: Arc<Mutex<Vec<String>>>,
+    /// What goes wrong with the next push. Set it from a test.
+    pub fault: Arc<Mutex<Fault>>,
 }
 
 impl HttpServer {
@@ -25,20 +39,23 @@ impl HttpServer {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
         let base = format!("http://{}", listener.local_addr().unwrap());
         let users = Arc::new(Mutex::new(Vec::new()));
-        let (root, password, seen) = (
+        let fault = Arc::new(Mutex::new(Fault::None));
+        let (root, password, seen, faults) = (
             root.to_path_buf(),
             password.map(String::from),
             users.clone(),
+            fault.clone(),
         );
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let (root, password, seen) = (root.clone(), password.clone(), seen.clone());
+                let (root, password, seen, faults) =
+                    (root.clone(), password.clone(), seen.clone(), faults.clone());
                 thread::spawn(move || {
-                    let _ = serve(stream, &root, password.as_deref(), &seen);
+                    let _ = serve(stream, &root, password.as_deref(), &seen, &faults);
                 });
             }
         });
-        Self { base, users }
+        Self { base, users, fault }
     }
 }
 
@@ -121,10 +138,32 @@ fn serve(
     root: &Path,
     password: Option<&str>,
     seen: &Mutex<Vec<String>>,
+    faults: &Mutex<Fault>,
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut out = stream;
     let req = read_request(&mut reader)?;
+
+    // Failure injection, for requests that belong to a push.
+    let pushing = req.path.ends_with("/git-receive-pack") || req.query.contains("git-receive-pack");
+    let sending = pushing && req.method == "POST";
+    let fault = {
+        let mut fault = faults.lock().unwrap();
+        let now = *fault;
+        if sending && matches!(now, Fault::DropBeforeApplying | Fault::DropAfterApplying) {
+            *fault = Fault::None;
+        }
+        now
+    };
+    if pushing && fault == Fault::PushNeedsLogin {
+        return out.write_all(
+            b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"soru\"\r\n\
+              Content-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+    }
+    if sending && fault == Fault::DropBeforeApplying {
+        return Ok(()); // hang up
+    }
     let mut user = None;
     if let Some(expected) = password {
         let given = req
@@ -187,6 +226,9 @@ fn serve(
     });
     let output = child.wait_with_output()?;
     let _ = feeder.join();
+    if sending && fault == Fault::DropAfterApplying {
+        return Ok(()); // the push is in, and the answer never leaves
+    }
 
     // CGI output: headers, a blank line, the body.
     let raw = output.stdout;

@@ -201,10 +201,23 @@ pub fn load_state(folder: &Path) -> Result<Option<State>> {
     parse(&path, &text).map(Some)
 }
 
-/// Write a file atomically (write a temp file, then rename over).
-fn write(path: &Path, text: &str) -> Result<()> {
+/// Write a file atomically (write a temp file, then rename over). A `private` file is
+/// readable only by its owner from the moment it exists.
+fn write(path: &Path, text: &str, private: bool) -> Result<()> {
+    use std::io::Write as _;
     let tmp = path.with_extension("tmp");
-    fs::write(&tmp, text)
+    let _ = fs::remove_file(&tmp);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    options
+        .open(&tmp)
+        .and_then(|mut file| file.write_all(text.as_bytes()))
         .and_then(|()| fs::rename(&tmp, path))
         .map_err(|e| Failure::error(format!("couldn't write {}: {e}", path.display())))
 }
@@ -217,11 +230,18 @@ pub fn save(folder: &Path, config: &Config, state: &State) -> Result<()> {
     let header = "# soru's record of this folder. Machine-written: edit config.toml, not this.\n";
     let config_text = toml::to_string(config).expect("config serializes");
     let state_text = toml::to_string(state).expect("state serializes");
-    write(&dir.join("config.toml"), &config_text)?;
-    write(&dir.join("state.toml"), &format!("{header}{state_text}"))?;
+    // The remote's address is saved as given, so the next push can use it. If it holds a
+    // password, the file is the owner's alone.
+    let private = crate::secret::Secret::of(&config.remote).is_some();
+    write(&dir.join("config.toml"), &config_text, private)?;
+    write(
+        &dir.join("state.toml"),
+        &format!("{header}{state_text}"),
+        false,
+    )?;
     let ignore = dir.join(".gitignore");
     if !ignore.exists() {
-        write(&ignore, "*\n")?;
+        write(&ignore, "*\n", false)?;
     }
     Ok(())
 }

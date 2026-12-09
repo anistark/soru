@@ -63,6 +63,7 @@ order: 3
 | `unresolved` | Conflicts from your last pull are still unresolved |
 | `unmerged` | A pull left files changed on both sides alone (run `soru pull --merge`) |
 | `path-exists` | The path already exists (`--mode add`) |
+| `path-blocked` | A folder on the way to the path is a file upstream: the path can't be made without deleting it |
 
 ### Exit 4
 

@@ -92,6 +92,9 @@ pub enum Code {
     Unmerged,
     /// The path already exists (`--mode add`).
     PathExists,
+    /// A folder on the way to the path is a file upstream: the path can't be made without
+    /// deleting it.
+    PathBlocked,
     // exit 4
     /// The host refused the push.
     Refused,
@@ -135,6 +138,7 @@ impl Code {
             Self::Unresolved => "unresolved",
             Self::Unmerged => "unmerged",
             Self::PathExists => "path-exists",
+            Self::PathBlocked => "path-blocked",
             Self::Refused => "refused",
             Self::Auth => "auth",
             Self::ProtectedBranch => "protected-branch",
@@ -152,7 +156,7 @@ impl Code {
             }
             Usage | InvalidTarget | NoTarget | NotAFolder | NotEmpty | TracksElsewhere
             | UnknownForge | InsecureHttp => Exit::Usage,
-            Conflict | Unresolved | Unmerged | PathExists => Exit::Conflict,
+            Conflict | Unresolved | Unmerged | PathExists | PathBlocked => Exit::Conflict,
             Refused | Auth | ProtectedBranch => Exit::Rejected,
         }
     }
@@ -168,7 +172,7 @@ impl Code {
     }
 
     /// Every code, for docs and tests.
-    pub const ALL: [Code; 33] = [
+    pub const ALL: [Code; 34] = [
         Self::Error,
         Self::Network,
         Self::GitMissing,
@@ -199,6 +203,7 @@ impl Code {
         Self::Unresolved,
         Self::Unmerged,
         Self::PathExists,
+        Self::PathBlocked,
         Self::Refused,
         Self::Auth,
         Self::ProtectedBranch,

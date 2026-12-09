@@ -209,7 +209,7 @@ soru --json push ./site anistark/soru@main:docs
 |---|---|
 | 1 | `error`, `network`, `git-missing`, `identity`, `missing-branch`, `missing-path`, `path-not-folder`, `gave-up`, `cancelled`, `delete-refused`, `empty-folder`, `state`, `sign-failed`, `pr-failed`, `lfs`, `symlink`, `sha256-unsupported`, `unsupported-server` |
 | 2 | `usage`, `invalid-target`, `no-target`, `not-a-folder`, `not-empty`, `tracks-elsewhere`, `unknown-forge`, `insecure-http` |
-| 3 | `conflict`, `unresolved`, `unmerged`, `path-exists` |
+| 3 | `conflict`, `unresolved`, `unmerged`, `path-exists`, `path-blocked` |
 | 4 | `refused`, `auth`, `protected-branch` |
 
 ### GitHub Action

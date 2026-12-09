@@ -27,10 +27,12 @@ pub mod exit;
 pub mod forge;
 mod lfs;
 pub mod mcp;
+mod names;
 pub mod output;
 mod plan;
 pub mod pull;
 pub mod push;
+mod secret;
 pub mod state;
 pub mod status;
 mod sync;
@@ -249,28 +251,36 @@ pub fn push(opts: &PushOptions, ui: &mut dyn Ui) -> Result<Pushed> {
         .branch
         .clone()
         .or_else(|| opts.pr.then(|| forge::review_branch(&target.path)));
-    let mut engine = open_engine(opts.engine, &target.remote)?;
-    let request = push::Request {
-        dir,
-        target: &target,
-        mode: opts.mode,
-        message: opts.message.as_deref(),
-        author,
-        dry_run: opts.dry_run,
-        yes: opts.yes,
-        state: state.as_ref(),
-        record: elsewhere.is_none(),
-        branch: review.as_deref(),
-        push_options: &opts.push_options,
-        sign: opts.sign,
-        signoff: opts.signoff,
-        co_authors: &co_authors,
-    };
-    let report = push::run(&mut engine, &request, ui)?;
-    let pull_request = repo.map(|repo| open_pr(&repo, opts.message.as_deref(), &report));
-    Ok(Pushed {
-        report,
-        pull_request,
+    // A password in the remote's address never reaches the output (see `secret`).
+    let secret = secret::Secret::of(&target.remote);
+    let mut ui = secret::Hush::new(ui, secret.as_ref());
+    let pushed = (|| {
+        let mut engine = open_engine(opts.engine, &target.remote)?;
+        let request = push::Request {
+            dir,
+            target: &target,
+            mode: opts.mode,
+            message: opts.message.as_deref(),
+            author,
+            dry_run: opts.dry_run,
+            yes: opts.yes,
+            state: state.as_ref(),
+            record: elsewhere.is_none(),
+            branch: review.as_deref(),
+            push_options: &opts.push_options,
+            sign: opts.sign,
+            signoff: opts.signoff,
+            co_authors: &co_authors,
+        };
+        let report = push::run(&mut engine, &request, &mut ui)?;
+        let pull_request = repo.map(|repo| open_pr(&repo, opts.message.as_deref(), &report));
+        Ok(Pushed {
+            report,
+            pull_request,
+        })
+    })();
+    secret::settle(pushed, secret.as_ref(), |p: &mut Pushed| {
+        &mut p.report.remote
     })
 }
 
@@ -389,14 +399,20 @@ pub fn pull(opts: &PullOptions, ui: &mut dyn Ui) -> Result<pull::Report> {
             None => return Err(not_a_folder(&dir)),
         }
     };
-    let mut engine = open_engine(opts.engine, &target.remote)?;
-    let request = pull::Request {
-        dir: &dir,
-        target: &target,
-        merge: opts.merge,
-        state: state.as_ref(),
-    };
-    pull::run(&mut engine, &request, ui)
+    let secret = secret::Secret::of(&target.remote);
+    let mut ui = secret::Hush::new(ui, secret.as_ref());
+    let pulled = open_engine(opts.engine, &target.remote).and_then(|mut engine| {
+        let request = pull::Request {
+            dir: &dir,
+            target: &target,
+            merge: opts.merge,
+            state: state.as_ref(),
+        };
+        pull::run(&mut engine, &request, &mut ui)
+    });
+    secret::settle(pulled, secret.as_ref(), |r: &mut pull::Report| {
+        &mut r.remote
+    })
 }
 
 /// What [`status()`] looks at.
@@ -415,8 +431,13 @@ pub fn status(opts: &StatusOptions, ui: &mut dyn Ui) -> Result<status::Report> {
         return Err(not_a_folder(dir));
     }
     let Resolved { target, state, .. } = resolve(dir, None)?;
-    let mut engine = open_engine(opts.engine, &target.remote)?;
-    status::run(&mut engine, dir, &target, state.as_ref(), ui)
+    let secret = secret::Secret::of(&target.remote);
+    let mut ui = secret::Hush::new(ui, secret.as_ref());
+    let found = open_engine(opts.engine, &target.remote)
+        .and_then(|mut engine| status::run(&mut engine, dir, &target, state.as_ref(), &mut ui));
+    secret::settle(found, secret.as_ref(), |r: &mut status::Report| {
+        &mut r.remote
+    })
 }
 
 fn not_a_folder(dir: &Path) -> Failure {
