@@ -11,7 +11,7 @@ order: 2
 ```yaml
 - uses: actions/checkout@v4
 - run: make docs
-- uses: anistark/soru@v0.6.0
+- uses: anistark/soru@v0.8.0
   with:
     folder: site
     target: anistark/docs@main:soru
@@ -62,13 +62,13 @@ The action installs soru with `cargo install` (cached between runs) and runs `so
 {% raw %}
 ```yaml
 - id: publish
-  uses: anistark/soru@v0.6.0
+  uses: anistark/soru@v0.8.0
   continue-on-error: true
   with:
     folder: reports
     target: me/data@main:reports
 - if: steps.publish.outputs.error-code == 'protected-branch'
-  uses: anistark/soru@v0.6.0
+  uses: anistark/soru@v0.8.0
   with:
     folder: reports
     target: me/data@main:reports

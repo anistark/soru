@@ -4,6 +4,10 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-09
+
+0.7.0 wasn't published: its hardening work ships here, together with 0.8's.
+
 ### Security
 - A pull no longer writes `.git/…` entries that a repository supplies (the native engine did, and git would act on such a folder), or upstream's `.soru/…` over soru's own record. Such paths, and `..`, are left alone in every direction, with a warning.
 - A password in the remote's address (`https://you:token@host/…`) is no longer shown in progress lines, errors, summaries or `--json`, and the copy saved in `.soru/config.toml` is readable only by you.

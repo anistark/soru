@@ -39,7 +39,7 @@ On the Linux kernel repository (97k files), soru gets ready to push in about 3 s
 cargo install soru
 ```
 
-**As a prebuilt binary,** for releases after 0.6.0 (macOS and Linux, Intel and ARM), with [cargo-binstall](https://github.com/cargo-bins/cargo-binstall) or from the [latest release](https://github.com/anistark/soru/releases/latest):
+**As a prebuilt binary,** from 0.8.0 on (macOS and Linux, Intel and ARM), with [cargo-binstall](https://github.com/cargo-bins/cargo-binstall) or from the [latest release](https://github.com/anistark/soru/releases/latest):
 
 ```sh
 cargo binstall soru
@@ -228,7 +228,7 @@ soru --json push ./site anistark/soru@main:docs
 ### GitHub Action
 
 ```yaml
-- uses: anistark/soru@v0.6.0
+- uses: anistark/soru@v0.8.0
   with:
     folder: site
     target: anistark/docs@main:soru

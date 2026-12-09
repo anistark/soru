@@ -15,7 +15,7 @@ $ cargo install soru
 
 ## Prebuilt binaries
 
-Releases after 0.6.0 come with binaries for macOS and Linux, on Apple silicon, Intel and ARM, so nothing has to compile. With [cargo-binstall](https://github.com/cargo-bins/cargo-binstall):
+From 0.8.0 on, releases come with binaries for macOS and Linux, on Apple silicon, Intel and ARM, so nothing has to compile. With [cargo-binstall](https://github.com/cargo-bins/cargo-binstall):
 
 ```console
 $ cargo binstall soru
@@ -91,9 +91,9 @@ That writes `soru.1` and one page per command (`soru-push.1`, `soru-pull.1`, and
 
 ```console
 $ soru --version
-soru 0.6.0
+soru 0.8.0
 
-Update available: 0.6.0 → 0.7.0
+Update available: 0.8.0 → 0.9.0
 To update, run: cargo install soru --locked
 What's new: https://anistark.github.io/soru/docs/reference/changelog/
 ```

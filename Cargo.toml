@@ -1,6 +1,6 @@
 [package]
 name = "soru"
-version = "0.6.0"
+version = "0.8.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Push a folder into any Git repo at an exact path, without cloning it"
