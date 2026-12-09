@@ -1,43 +1,132 @@
 ---
-layout: layouts/base.njk
-title: soru
+layout: layouts/page.njk
+kind: home
+description: "soru pushes a folder into any Git repo at an exact path, without cloning it. A few kilobytes instead of the whole repository, and it never overwrites someone else's change."
 ---
-<section class="hero">
-  <div>
-    <p class="crumb">~/soru-docs</p>
-    <h1><span class="accent">soru</span> push<span class="cursor" aria-hidden="true"></span></h1>
-    <p class="tagline">Push a folder into any Git repo at an exact path, without cloning it.</p>
-    <p class="sub">Generated docs, a report, an agent's output, one package of a monorepo: soru puts a folder at <code>some/path</code> in a repository you can push to. It downloads a few kilobytes instead of the whole repository, never overwrites someone else's change, and pulls a single folder back down the same way.</p>
-    <div class="ctas">
-      <a class="btn primary" href="/start/quickstart/">./quickstart</a>
-      <a class="btn" href="/start/install/">cargo install soru</a>
-      <a class="btn" href="{{ site.repo }}" target="_blank" rel="noopener">github</a>
-    </div>
-  </div>
-  <div class="window">
-    <div class="window-bar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>~/site</div>
-<pre><code><span class="prompt" style="color:var(--green)">$</span> soru push ./public anistark/docs@main:soru
-<span class="dim">soru: fetching main from https://github.com/anistark/docs.git</span>
-soru: pushed <span style="color:var(--amber)">1dcc2abe268f</span> to main:soru (on top of ebb101e4c75e)
-  <span style="color:var(--green)">2 added</span>, <span style="color:var(--amber)">1 modified</span>
-  <span style="color:var(--cyan)">https://github.com/anistark/docs/tree/main/soru</span>
+{# The landing page tells one story in four acts, mostly in pictures:
+     what      a repository comes apart and a folder lands in it (scroll runs it: ts/field.ts)
+     vs        the usual way against soru, as a race you can run (ts/race.ts)
+     why now   every run starts empty (ts/story.ts)
+     proof     what each way downloads, as shots on a target (lib/bullseye.ts)
+   The pictures are exploded views: pieces lifted apart in depth (css/depth.css), leaning
+   towards the pointer and drifting as you scroll (ts/depth.ts).
+   Every number comes from _data/bench.json, which holds the benchmarks page's figures. #}
+{% from "partials/stack.njk" import stack %}
+{% set deepest = bench.soru.native_kb | last %}
+<canvas class="field" data-field data-bench="{{ bench | dump }}" aria-hidden="true"></canvas>
 
-<span class="prompt" style="color:var(--green)">$</span> soru pull anistark/docs:soru
-<span class="dim">soru: fetching main from https://github.com/anistark/docs.git</span>
-soru: pulled 14 files from main:soru (1dcc2abe268f) into soru
+<section class="hero" data-scene="hero">
+  <p class="motto"><span lang="ja">剃</span> soru: move so fast you vanish here and appear there</p>
+  <h1><span class="wordmark pixel">soru</span></h1>
+  <p class="headline">Push a folder into any Git repo at an exact path, without cloning it.</p>
+  {% command "cargo install soru" %}
+  {% logo %}
+</section>
 
-<span class="prompt" style="color:var(--green)">$</span> <span class="cursor" aria-hidden="true"></span></code></pre>
+<section id="what" class="scene" data-scene="what">
+  <div class="say">
+    <div class="say-art">{{ stack(bench, "what") }}</div>
+    <h2>A folder vanishes here and appears there.</h2>
+    <p>This is the Linux kernel, taken apart. soru reads six folder listings, adds your folder and one commit. It never touches the files.</p>
   </div>
 </section>
 
-<div class="stats">
-  <div class="stat"><b>25 KB</b><span>to push six folders deep into the Linux kernel, with the native engine (a depth-1 clone downloads 300 MB)</span></div>
-  <div class="stat"><b>0 force pushes</b><span>every push is a compare-and-swap on the branch: a change soru hasn't seen is never overwritten</span></div>
-  <div class="stat"><b>1 binary</b><span>works with any host git can push to, and with no git at all on the native engine</span></div>
-</div>
+<section id="difference" class="act" data-scene="after" data-parallax>
+  <h2>Same job, three ways.</h2>
+  <p class="brief">Put a folder at <code>{{ bench.repo }}:<span data-read="path">{{ bench.folder }}</span></code></p>
+  <div class="race" data-race data-speed="15">
+    <figure class="lane lane-them">
+      <figcaption>git clone, copy, commit, push</figcaption>
+      <div data-far>{{ stack(bench, "clone") }}</div>
+      <p class="lane-read"><b class="pixel" data-read="clone-size">{{ bench.clone.mb }} MB</b><span data-read="clone-time">{{ bench.clone.seconds }} s</span></p>
+    </figure>
+    <figure class="lane lane-us">
+      <figcaption>soru push, on your system git</figcaption>
+      <div data-far>{{ stack(bench, "git", "all " + (bench.folders | thousands) + " listings") }}</div>
+      <p class="lane-read"><b class="pixel" data-read="git-size">{{ bench.soru.git_mb }} MB</b><span data-read="git-time">{{ bench.soru.seconds }} s</span><span class="lane-ratio" data-read="git-ratio"></span></p>
+    </figure>
+    <figure class="lane lane-us">
+      <figcaption>soru push, on the built-in engine</figcaption>
+      <div data-far>{{ stack(bench, "native") }}</div>
+      <p class="lane-read"><b class="pixel" data-read="native-size">{{ deepest }} KB</b><span data-read="native-time">{{ bench.soru.seconds }} s</span><span class="lane-ratio" data-read="native-ratio"></span></p>
+    </figure>
+    <div class="race-controls">
+      <button class="run" type="button" data-run><span class="run-icon">{% icon "play" %}</span>Run all three</button>
+      <p class="picker depths" role="group" aria-label="how deep the path is">
+        <span>Folders deep</span>
+        {% for kb in bench.soru.native_kb %}<button type="button" style="--d: {{ loop.index0 }}" data-depth="{{ loop.index }}" aria-pressed="{{ 'true' if loop.last else 'false' }}">{{ loop.index }}</button>{% endfor %}
+      </p>
+    </div>
+    <p class="race-result dim">Shown 15 times faster than it happened.</p>
+  </div>
+</section>
 
-<nav class="grid-ls" aria-label="what's in the docs">
-  {% for p in collections.docs %}{% if p.data.home %}
-  <a href="{{ p.url }}"><span class="perm">-rw-r--r--  {{ p.data.section | sectionTitle }}/</span><span class="name">{{ p.fileSlug }}</span><span class="what">{{ p.data.description }}</span></a>
-  {% endif %}{% endfor %}
-</nav>
+<section id="why-now" class="act" data-parallax>
+  <h2>Every run starts empty.</h2>
+  <p class="brief">CI jobs and agents work in sandboxes that get thrown away. Each run pays for the whole repository again.</p>
+  <div class="runs" data-runs>
+    <label class="runs-dial">
+      <span><output class="pixel" data-read="runs">100</output> runs a day</span>
+      <input type="range" min="0" max="6" step="1" value="3" aria-label="runs a day">
+    </label>
+    <figure class="pile pile-them">
+      <div class="scene3d" data-far><div class="stack boxes" data-boxes aria-hidden="true"></div></div>
+      <figcaption><b class="pixel" data-read="runs-clone"></b> cloned</figcaption>
+    </figure>
+    <figure class="pile pile-us">
+      <div class="scene3d" data-far><div class="stack boxes" data-boxes aria-hidden="true"></div></div>
+      <figcaption><b class="pixel" data-read="runs-soru"></b> with soru</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="proof" class="act" data-parallax>
+  <h2>Only one lands in the middle.</h2>
+  <p class="brief">What each way downloads to do the same job. Every ring is ten times the one inside it.</p>
+  <div class="proof" data-proof>
+    {% bullseye bench.methods %}
+    <table class="ways">
+      <thead>
+        <tr><th scope="col">The way</th><th scope="col">Downloads</th><th scope="col">Any Git host</th><th scope="col">One command</th><th scope="col">No git needed</th></tr>
+      </thead>
+      <tbody>
+        {% for m in bench.methods %}
+        <tr data-method="{{ m.id }}" tabindex="0">
+          <th scope="row">{{ m.name }}</th>
+          <td class="pixel">{{ m.size or "n/a" }}</td>
+          {% for yes in [m.any_host, m.one_command, m.no_git] %}<td class="{{ 'yes' if yes else 'no' }}"><span aria-label="{{ 'yes' if yes else 'no' }}">{{ "✓" if yes else "✗" }}</span></td>{% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="dim small">Measured on <code>{{ bench.repo }}</code> ({{ bench.files | thousands }} files). <a href="/docs/reference/benchmarks/">How this was measured</a></p>
+</section>
+
+<section class="act go">
+  <div>
+    <h2>Your turn.</h2>
+    {% command "cargo install soru" %}
+    <div class="ctas">
+      <a class="btn primary" href="/cli/">Open the web terminal</a>
+      <a class="btn" href="/docs/start/quickstart/">Read the quickstart</a>
+    </div>
+  </div>
+  {# Typed out when it scrolls into view (ts/pages.ts). #}
+  {% window "terminal", "demo" %}
+  {% terminal %}
+$ cargo install soru
+$ soru push --dry-run ./public owner/repo@main:docs
+soru: fetching main from https://github.com/owner/repo.git
+soru: dry run, nothing pushed. Pushing would change main:docs (tip 9241cbf79190):
+  A  docs/api.md
+  M  docs/index.md
+  1 added, 1 modified
+$ soru push ./public owner/repo@main:docs
+soru: fetching main from https://github.com/owner/repo.git
+soru: pushed 7e659c511f57 to main:docs (on top of 9241cbf79190)
+  1 added, 1 modified
+  https://github.com/owner/repo/tree/main/docs
+{% endterminal %}
+  {% endwindow %}
+</section>

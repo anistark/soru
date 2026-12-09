@@ -3,7 +3,6 @@ title: "Install"
 description: "Install soru from crates.io or from GitHub, and what it needs."
 section: start
 order: 1
-home: true
 ---
 
 ## From crates.io
@@ -25,7 +24,7 @@ $ cargo install --git https://github.com/anistark/soru
 ## What soru needs
 
 - **The git engine** (the default) runs the `git` on your `PATH`, version 2.34 or newer, with your git credentials: SSH keys and credential helpers.
-- **The native engine** (`--engine native`) needs no git at all for push, pull and status. It uses token variables or your `gh` / `glab` login for HTTPS, and your `ssh` for SSH remotes. See [Engines](/guides/engines/).
+- **The native engine** (`--engine native`) needs no git at all for push, pull and status. It uses token variables or your `gh` / `glab` login for HTTPS, and your `ssh` for SSH remotes. See [Engines](/docs/guides/engines/).
 - **Platforms:** Linux and macOS. Windows support is tracked in [issue #2](https://github.com/anistark/soru/issues/2).
 
 ## Check it works
@@ -48,11 +47,11 @@ soru 0.6.0
 
 Update available: 0.6.0 → 0.7.0
 To update, run: cargo install soru --locked
-What's new: https://anistark.github.io/soru/reference/changelog/
+What's new: https://anistark.github.io/soru/docs/reference/changelog/
 ```
 
 It reads soru's entry in the crates.io index (the same file cargo reads), gives up after two seconds, and says nothing when it can't reach it. Piped or captured, `--version` prints only the version line and never touches the network. Set `SORU_NO_UPDATE_CHECK=1` to turn the check off.
 
 ## In CI
 
-The [GitHub Action](/automation/action/) installs and caches soru for you. Anywhere else, `cargo install soru --locked` works, and soru never prompts without a terminal.
+The [GitHub Action](/docs/automation/action/) installs and caches soru for you. Anywhere else, `cargo install soru --locked` works, and soru never prompts without a terminal.

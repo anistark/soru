@@ -1,0 +1,495 @@
+{
+  "global": [
+    {
+      "long": "--engine",
+      "value": "ENGINE",
+      "default": "git",
+      "choices": [
+        {
+          "value": "git",
+          "about": "The system `git` (2.34 or newer)"
+        },
+        {
+          "value": "native",
+          "about": "Built in, on gitoxide: no git needed for push, pull and status"
+        }
+      ],
+      "about": "Which Git implementation to use: `git` (the system git) or `native` (built in, no git needed) [env: SORU_ENGINE] [default: git]",
+      "detail": "soru has two engines that do the same job. `git` runs the git on your `PATH` with your own credentials (SSH keys, credential helpers). `native` is built in: it needs no git at all for push, pull and status, and downloads only the trees on the path, a few kilobytes even on a huge repository.\n\nSet `SORU_ENGINE` to choose one for every run.",
+      "see": {
+        "url": "/docs/guides/engines/",
+        "title": "Engines"
+      }
+    },
+    {
+      "long": "--json",
+      "about": "Print one JSON object on stdout (the result, or the error with a stable code) instead of the summary; never asks questions",
+      "detail": "For scripts, CI and agents. Success is `{\"ok\": true, \"command\": …}` with the report. A failure is `{\"ok\": false, \"error\": …}` with a stable `code` such as `conflict` or `protected-branch`, next to the exit code. Progress and warnings still go to stderr.",
+      "see": {
+        "url": "/docs/automation/json/",
+        "title": "JSON output"
+      }
+    }
+  ],
+  "help": {
+    "long": "--help",
+    "short": "-h",
+    "about": "Print help (see a summary with '-h')",
+    "detail": "Every command explains itself. `-h` prints the short form with one line per option, and `--help` the long form with every possible value. Switch it on here to read this command's help the way your terminal would print it."
+  },
+  "commands": [
+    {
+      "name": "soru",
+      "root": true,
+      "about": "Push a folder into any Git repo at an exact path, without cloning it",
+      "detail": "soru has four commands. `push` puts a folder at a path in a repository. `pull` downloads one folder, or updates a folder you pushed before. `status` compares the two sides without changing anything. `mcp` serves all three to AI agents.\n\nRun bare, `soru` prints this help and exits 2, because a command is missing. On a terminal the help opens with the pixel wordmark. Piped, it's plain text.",
+      "see": {
+        "url": "/docs/start/quickstart/",
+        "title": "Quickstart"
+      },
+      "options": [
+        {
+          "long": "--version",
+          "short": "-V",
+          "about": "Print version",
+          "detail": "One line, `soru <version>`, so scripts and package managers can read it.\n\nIn a terminal, soru then checks crates.io for a newer release and says how to update. It gives up after two seconds, stays quiet offline, and never runs when the output is piped. `SORU_NO_UPDATE_CHECK=1` turns the check off.",
+          "see": {
+            "url": "/docs/start/install/#updating",
+            "title": "Updating"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "when": [
+            "--version"
+          ],
+          "exit": 0,
+          "lines": [
+            "soru {version}"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "push",
+      "about": "Push a local folder to <remote>[@<branch>]:<path>",
+      "detail": "soru fetches the tip of the branch without any file contents, puts your folder at the path, and pushes one commit on top. Nothing else in the repository is touched and nothing is cloned.\n\nIf someone changed the same path since your last sync, the push stops with exit 3 and tells you. If they changed something else, soru retries on the new tip. It never force-pushes.\n\nA successful push remembers its target in `.soru/`, so the next one is just `soru push`.",
+      "see": {
+        "url": "/docs/guides/push/",
+        "title": "Pushing a folder"
+      },
+      "args": [
+        {
+          "name": "DIR",
+          "sample": "./public",
+          "on": true,
+          "about": "Local folder to push [default: the current folder]",
+          "detail": "The folder whose contents land at the path. Its `.gitignore`, `.soruignore` and `.gitattributes` apply, the executable bit and symlinks are kept, and Git LFS files are uploaded to the LFS store. An empty folder is refused."
+        },
+        {
+          "name": "TARGET",
+          "sample": "anistark/site@main:docs",
+          "on": true,
+          "about": "Where it goes: <remote>[@<branch>]:<path>, e.g. anistark/soru@main:docs [default: the folder's saved target]",
+          "detail": "Three parts. The remote is any URL git can push to, and `owner/repo` is shorthand for GitHub. The branch is optional: without it soru uses the repository's default branch. The path is everything after the last `:`.\n\nLeave the target out for a folder that was pushed or pulled before: it remembers.",
+          "see": {
+            "url": "/docs/reference/targets/",
+            "title": "Target syntax"
+          }
+        }
+      ],
+      "options": [
+        {
+          "long": "--mode",
+          "value": "MODE",
+          "default": "replace",
+          "choices": [
+            {
+              "value": "replace",
+              "about": "<path> becomes exactly the folder, deletions included"
+            },
+            {
+              "value": "overlay",
+              "about": "Add and overwrite files, never delete"
+            },
+            {
+              "value": "add",
+              "about": "Fail if <path> already exists"
+            }
+          ],
+          "about": "How the folder combines with what's already at <path>",
+          "detail": "`replace` makes the path a mirror of your folder, so files you removed are removed upstream too. `overlay` only adds and overwrites. `add` is for new paths only and stops with exit 3 if something is already there.\n\nIn replace mode a push that would delete more than 10 files asks first.",
+          "see": {
+            "url": "/docs/guides/push/",
+            "title": "Pushing a folder"
+          }
+        },
+        {
+          "long": "--dry-run",
+          "about": "Show what would change without pushing",
+          "detail": "Fetches, compares and prints the list of files that would be added, modified and deleted. Nothing is pushed and nothing is saved in `.soru/`. A good first run against any new target."
+        },
+        {
+          "long": "--message",
+          "short": "-m",
+          "value": "MESSAGE",
+          "sample": "\"docs: update the site\"",
+          "about": "Commit message [default: \"soru: update <path>\"]",
+          "detail": "The message of the one commit soru adds. Trailers from `--signoff` and `--co-author` go after it."
+        },
+        {
+          "long": "--author",
+          "value": "NAME <EMAIL>",
+          "sample": "\"Ani <ani@example.com>\"",
+          "about": "Commit author as \"Name <email>\" [default: your git identity]",
+          "detail": "Sets the author of the commit. The committer stays your git identity."
+        },
+        {
+          "long": "--yes",
+          "short": "-y",
+          "about": "Don't ask before deleting files upstream (replace mode)",
+          "detail": "The only question soru ever asks is before a replace-mode push deletes more than 10 files. `-y` answers yes. Without a terminal soru never asks: it refuses with exit 1 unless `-y` is given."
+        },
+        {
+          "long": "--branch",
+          "value": "NAME",
+          "sample": "review/docs",
+          "about": "Push to this branch instead, starting it from the target branch when it doesn't exist",
+          "detail": "The commit goes to this branch and the target branch stays as it is. A new branch starts from the target branch's tip. Push again and the same branch gets another commit.",
+          "see": {
+            "url": "/docs/guides/review/",
+            "title": "Review flows"
+          }
+        },
+        {
+          "long": "--pr",
+          "about": "Push to a branch (--branch, or soru/<path>) and open a pull request into the target branch, using gh, glab or tea",
+          "detail": "For protected branches and for changes that want a review. soru pushes to `soru/<path>` (or the branch you name) and opens the pull request with the host's own CLI: `gh` on GitHub, `glab` on GitLab, `tea` on Forgejo and Gitea. If one is already open, it prints the link instead.",
+          "see": {
+            "url": "/docs/guides/review/",
+            "title": "Review flows"
+          }
+        },
+        {
+          "long": "--sign",
+          "about": "Sign the commit [default: follow git's commit.gpgsign]",
+          "detail": "Signs the commit with your git signing setup (GPG or SSH). This step needs the system git, also on the native engine.",
+          "see": {
+            "url": "/docs/guides/review/",
+            "title": "Review flows"
+          }
+        },
+        {
+          "long": "--no-sign",
+          "about": "Don't sign the commit, even if commit.gpgsign is set",
+          "detail": "Skips signing for this push when your git config would sign every commit."
+        },
+        {
+          "long": "--signoff",
+          "about": "Add a Signed-off-by trailer for you",
+          "detail": "Adds `Signed-off-by: Name <email>` with your committer identity, for projects that ask for the Developer Certificate of Origin."
+        },
+        {
+          "long": "--co-author",
+          "value": "NAME <EMAIL>",
+          "sample": "\"Sam <sam@example.com>\"",
+          "about": "Add a Co-authored-by trailer (repeatable)",
+          "detail": "Adds `Co-authored-by: Name <email>`. Give it once per person."
+        },
+        {
+          "long": "--push-option",
+          "short": "-o",
+          "value": "OPTION",
+          "sample": "ci.skip",
+          "about": "Pass a push option to the server (repeatable), like git push -o",
+          "detail": "Sent to the server as is. What an option does is up to the host: GitLab understands `ci.skip`, for example."
+        }
+      ],
+      "outputs": [
+        {
+          "when": [
+            "--mode=add"
+          ],
+          "exit": 3,
+          "lines": [
+            "soru: fetching main from https://github.com/anistark/site.git",
+            "soru: docs already exists on main (a folder), and --mode add never overwrites",
+            "hint: use --mode replace or --mode overlay to update it"
+          ]
+        },
+        {
+          "when": [
+            "--json",
+            "--dry-run"
+          ],
+          "exit": 0,
+          "lines": [
+            "soru: fetching main from https://github.com/anistark/site.git",
+            "{\"base\":\"9241cbf791900735de2c92efedc92072668b65c3\",\"branch\":\"main\",\"branch_exists\":true,\"changes\":[{\"kind\":\"added\",\"path\":\"api.md\"},{\"kind\":\"added\",\"path\":\"guide.md\"},{\"kind\":\"modified\",\"path\":\"index.md\"},{\"kind\":\"deleted\",\"path\":\"old.md\"}],\"command\":\"push\",\"into\":null,\"ok\":true,\"path\":\"docs\",\"remote\":\"https://github.com/anistark/site.git\",\"replaces\":null,\"status\":\"dry-run\",\"to_pull\":[]}"
+          ]
+        },
+        {
+          "when": [
+            "--pr",
+            "--dry-run"
+          ],
+          "exit": 0,
+          "lines": [
+            "soru: fetching soru/docs from https://github.com/anistark/site.git",
+            "soru: soru/docs doesn't exist yet; starting it from main",
+            "soru: dry run, nothing pushed. Pushing would change soru/docs:docs (tip 9241cbf79190):",
+            "  A  docs/api.md",
+            "  A  docs/guide.md",
+            "  M  docs/index.md",
+            "  D  docs/old.md",
+            "  2 added, 1 modified, 1 deleted",
+            "  would open a pull request from soru/docs into main"
+          ]
+        },
+        {
+          "when": [
+            "--branch",
+            "--dry-run"
+          ],
+          "exit": 0,
+          "lines": [
+            "soru: fetching review/docs from https://github.com/anistark/site.git",
+            "soru: review/docs doesn't exist yet; starting it from main",
+            "soru: dry run, nothing pushed. Pushing would change review/docs:docs (tip 9241cbf79190):",
+            "  A  docs/api.md",
+            "  A  docs/guide.md",
+            "  M  docs/index.md",
+            "  D  docs/old.md",
+            "  2 added, 1 modified, 1 deleted"
+          ]
+        },
+        {
+          "when": [
+            "--mode=overlay",
+            "--dry-run"
+          ],
+          "exit": 0,
+          "lines": [
+            "soru: fetching main from https://github.com/anistark/site.git",
+            "soru: dry run, nothing pushed. Pushing would change main:docs (tip 9241cbf79190):",
+            "  A  docs/api.md",
+            "  A  docs/guide.md",
+            "  M  docs/index.md",
+            "  2 added, 1 modified"
+          ]
+        },
+        {
+          "when": [
+            "--dry-run"
+          ],
+          "exit": 0,
+          "lines": [
+            "soru: fetching main from https://github.com/anistark/site.git",
+            "soru: dry run, nothing pushed. Pushing would change main:docs (tip 9241cbf79190):",
+            "  A  docs/api.md",
+            "  A  docs/guide.md",
+            "  M  docs/index.md",
+            "  D  docs/old.md",
+            "  2 added, 1 modified, 1 deleted"
+          ]
+        },
+        {
+          "when": [
+            "--json"
+          ],
+          "exit": 0,
+          "lines": [
+            "soru: fetching main from https://github.com/anistark/site.git",
+            "{\"base\":\"9241cbf791900735de2c92efedc92072668b65c3\",\"branch\":\"main\",\"branch_exists\":true,\"changes\":[{\"kind\":\"added\",\"path\":\"api.md\"},{\"kind\":\"added\",\"path\":\"guide.md\"},{\"kind\":\"modified\",\"path\":\"index.md\"},{\"kind\":\"deleted\",\"path\":\"old.md\"}],\"command\":\"push\",\"commit\":\"7e659c511f575dbb8d60842c1c485a9bc68e2c35\",\"into\":null,\"ok\":true,\"path\":\"docs\",\"remote\":\"https://github.com/anistark/site.git\",\"replaces\":null,\"status\":\"pushed\",\"to_pull\":[]}"
+          ]
+        },
+        {
+          "when": [
+            "--pr"
+          ],
+          "exit": 0,
+          "lines": [
+            "soru: fetching soru/docs from https://github.com/anistark/site.git",
+            "soru: soru/docs doesn't exist yet; starting it from main",
+            "soru: pushed 2b906c92fa1b to soru/docs:docs (on top of 9241cbf79190)",
+            "  on branch soru/docs, for main",
+            "  2 added, 1 modified, 1 deleted",
+            "  https://github.com/anistark/site/tree/soru/docs/docs",
+            "  opened a pull request: https://github.com/anistark/site/pull/12"
+          ]
+        },
+        {
+          "when": [
+            "--branch"
+          ],
+          "exit": 0,
+          "lines": [
+            "soru: fetching review/docs from https://github.com/anistark/site.git",
+            "soru: review/docs doesn't exist yet; starting it from main",
+            "soru: pushed 10f1e2f34c84 to review/docs:docs (on top of 9241cbf79190)",
+            "  on branch review/docs, for main",
+            "  2 added, 1 modified, 1 deleted",
+            "  https://github.com/anistark/site/tree/review/docs/docs"
+          ]
+        },
+        {
+          "when": [
+            "--mode=overlay"
+          ],
+          "exit": 0,
+          "lines": [
+            "soru: fetching main from https://github.com/anistark/site.git",
+            "soru: pushed 634526c503d0 to main:docs (on top of 9241cbf79190)",
+            "  2 added, 1 modified",
+            "  https://github.com/anistark/site/tree/main/docs"
+          ]
+        },
+        {
+          "when": [],
+          "exit": 0,
+          "lines": [
+            "soru: fetching main from https://github.com/anistark/site.git",
+            "soru: pushed 7e659c511f57 to main:docs (on top of 9241cbf79190)",
+            "  2 added, 1 modified, 1 deleted",
+            "  https://github.com/anistark/site/tree/main/docs"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pull",
+      "about": "Download a folder from <remote>[@<branch>]:<path>, or update a tracked one",
+      "detail": "The first pull downloads one folder of a repository, and only that folder's files. After that the folder is tracked: `soru pull` brings in what changed upstream and keeps what you changed.\n\nA file changed on both sides is left alone and the pull exits 3, unless you ask for `--merge`.",
+      "see": {
+        "url": "/docs/guides/sync/",
+        "title": "Pull, status and merge"
+      },
+      "args": [
+        {
+          "name": "TARGET",
+          "sample": "anistark/site@main:docs",
+          "on": true,
+          "about": "Where from: <remote>[@<branch>]:<path> [default: the folder's saved target]",
+          "detail": "The same syntax as a push target. Leave it out inside a tracked folder.",
+          "see": {
+            "url": "/docs/reference/targets/",
+            "title": "Target syntax"
+          }
+        },
+        {
+          "name": "DIR",
+          "sample": "./docs",
+          "about": "Folder to pull into [default: the path's last segment, or the current folder when it's tracked]",
+          "detail": "For a first pull the folder must be missing or empty, so soru never writes over files it doesn't know."
+        }
+      ],
+      "options": [
+        {
+          "long": "--merge",
+          "about": "Merge files changed on both sides (conflict markers for text, `.soru/theirs/` for binary)",
+          "detail": "Text files get a three-way merge. Where both sides changed the same lines, soru writes conflict markers and exits 3, so you can resolve them and push. For a binary file it keeps yours and puts upstream's copy in `.soru/theirs/<path>`.\n\nThe sample output shows a tracked folder where `guide.md` changed on both sides.",
+          "see": {
+            "url": "/docs/guides/sync/",
+            "title": "Pull, status and merge"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "when": [
+            "--merge"
+          ],
+          "exit": 3,
+          "lines": [
+            "soru: fetching main from https://github.com/anistark/site.git",
+            "soru: pulled main:docs (e52981cde07e) into this folder",
+            "  1 added",
+            "soru: 1 file to resolve before you push",
+            "  docs/guide.md",
+            "hint: edit out the conflict markers; for a binary file, upstream's copy is in .soru/theirs/<path>: decide, then delete it"
+          ]
+        },
+        {
+          "when": [
+            "--json"
+          ],
+          "exit": 0,
+          "lines": [
+            "soru: fetching main from https://github.com/anistark/site.git",
+            "{\"branch\":\"main\",\"changes\":[{\"kind\":\"added\",\"path\":\"api.md\"},{\"kind\":\"added\",\"path\":\"guide.md\"},{\"kind\":\"added\",\"path\":\"index.md\"}],\"command\":\"pull\",\"conflicts\":[],\"dir\":\"docs\",\"fresh\":true,\"kept\":[],\"merged\":[],\"ok\":true,\"path\":\"docs\",\"remote\":\"https://github.com/anistark/site.git\",\"restored\":[],\"skipped\":[],\"tip\":\"7e659c511f575dbb8d60842c1c485a9bc68e2c35\",\"to_push\":0,\"unmerged\":[]}"
+          ]
+        },
+        {
+          "when": [],
+          "exit": 0,
+          "lines": [
+            "soru: fetching main from https://github.com/anistark/site.git",
+            "soru: pulled 3 files from main:docs (7e659c511f57) into docs"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "status",
+      "about": "Show what a push would send, what a pull would bring, and what conflicts",
+      "detail": "For a folder that was pushed or pulled before. It compares your files, the last sync and the branch's tip, and lists what a push would send, what a pull would bring, and what changed on both sides. It reads trees only, downloads no files and changes nothing.",
+      "see": {
+        "url": "/docs/guides/sync/",
+        "title": "Pull, status and merge"
+      },
+      "args": [
+        {
+          "name": "DIR",
+          "sample": "./public",
+          "on": true,
+          "about": "Folder to check [default: the current folder]",
+          "detail": "A folder with a saved target. One that was never pushed or pulled exits 2."
+        }
+      ],
+      "outputs": [
+        {
+          "when": [
+            "--json"
+          ],
+          "exit": 0,
+          "lines": [
+            "{\"base\":\"7e659c511f575dbb8d60842c1c485a9bc68e2c35\",\"branch\":\"main\",\"command\":\"status\",\"conflicts\":[],\"dir\":\"./public\",\"ok\":true,\"path\":\"docs\",\"remote\":\"https://github.com/anistark/site.git\",\"tip\":\"7e659c511f575dbb8d60842c1c485a9bc68e2c35\",\"to_pull\":[],\"to_push\":[{\"kind\":\"modified\",\"path\":\"guide.md\"},{\"kind\":\"added\",\"path\":\"new.md\"}],\"unresolved\":[]}"
+          ]
+        },
+        {
+          "when": [],
+          "exit": 0,
+          "lines": [
+            "soru: ./public tracks main:docs on https://github.com/anistark/site.git",
+            "  synced at 7e659c511f57, which is the tip",
+            "to push (2):",
+            "  M  docs/guide.md",
+            "  A  docs/new.md"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mcp",
+      "about": "Serve the push, pull and status tools over MCP (stdio), for AI agents",
+      "detail": "Starts a Model Context Protocol server on stdin and stdout with three tools: `soru_push`, `soru_pull` and `soru_status`. An agent gets the same reports and error codes as `--json`, and the tools never ask questions.\n\nAdd it to an agent with `claude mcp add soru -- soru mcp`, or the same command in any client that runs stdio servers.",
+      "see": {
+        "url": "/docs/automation/mcp/",
+        "title": "MCP server"
+      },
+      "outputs": [
+        {
+          "when": [],
+          "exit": 0,
+          "lines": [
+            "# soru mcp waits for JSON-RPC on stdin, one message per line. A client says hello:",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"demo\",\"version\":\"1\"}}}",
+            "# and soru answers on stdout:",
+            "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"capabilities\":{\"tools\":{}},\"instructions\":\"soru pushes a local folder into a Git repository at an exact path without cloning it, and pulls one folder back. Targets look like <remote>[@<branch>]:<path>, e.g. owner/repo@main:docs (owner/repo means GitHub). A folder that was pushed or pulled before remembers its target. Results and errors are JSON with a stable error.code.\",\"protocolVersion\":\"2025-11-25\",\"serverInfo\":{\"name\":\"soru\",\"version\":\"{version}\"}}}"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+---
+layout: layouts/base.njk
+---
+{# A page without the docs sidebar: the landing page, the web terminal, the 404. #}
+<main id="content" class="page page-{{ kind }}" tabindex="-1">
+  {{ content | safe }}
+</main>
+{% if kind != "cli" %}{% include "partials/footer.njk" %}{% endif %}

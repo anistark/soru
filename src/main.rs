@@ -272,7 +272,7 @@ fn update_notice() {
     eprintln!();
     eprintln!("{warn}Update available:{warn:#} {current} → {latest}");
     eprintln!("To update, run: {literal}cargo install soru --locked{literal:#}");
-    eprintln!("What's new: {DOCS}/reference/changelog/");
+    eprintln!("What's new: {DOCS}/docs/reference/changelog/");
 }
 
 fn bad_arguments(e: clap::Error) -> ExitCode {

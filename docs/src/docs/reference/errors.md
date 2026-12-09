@@ -17,7 +17,7 @@ order: 3
 
 ## Error codes
 
-`--json`, the [MCP server](/automation/mcp/) and the [library](/automation/library/) also give a finer code. Codes are stable: new ones may be added, existing ones keep their name and exit code.
+`--json`, the [MCP server](/docs/automation/mcp/) and the [library](/docs/automation/library/) also give a finer code. Codes are stable: new ones may be added, existing ones keep their name and exit code.
 
 ### Exit 1
 

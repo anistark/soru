@@ -1,0 +1,480 @@
+/* The docs: a file tree on the left, the page, and "on this page" on the right. */
+
+.shell {
+  display: grid;
+  min-height: calc(100dvh - 3.2rem);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "main";
+}
+@media (min-width: 900px) {
+  .shell {
+    grid-template-columns: clamp(15rem, 17vw, 30rem) minmax(0, 1fr);
+    grid-template-areas: "side main";
+  }
+}
+@media (min-width: 1280px) {
+  .shell:has(.toc) {
+    grid-template-columns: clamp(15rem, 16vw, 30rem) minmax(0, 1fr) clamp(13rem, 14vw, 26rem);
+    grid-template-areas: "side main toc";
+  }
+}
+
+/* ── sidebar: a file tree ───────────────────────────────── */
+.sidebar {
+  grid-area: side;
+  position: sticky;
+  top: 3.2rem;
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 3.2rem);
+  overflow-y: auto;
+  padding: 1.2rem clamp(0.8rem, 1.5vw, 2rem);
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 0.92rem;
+}
+@media (max-width: 899.98px) {
+  .sidebar {
+    position: fixed;
+    inset: 3.2rem auto 0 0;
+    z-index: 40;
+    width: min(22rem, 86vw);
+    transform: translateX(-102%);
+    transition: transform 0.18s ease;
+    box-shadow: 0 0 2rem rgb(0 0 0 / 0.4);
+  }
+  body[data-nav-open] .sidebar {
+    transform: none;
+  }
+}
+.scrim {
+  position: fixed;
+  inset: 3.2rem 0 0 0;
+  z-index: 35;
+  background: rgb(0 0 0 / 0.45);
+}
+.tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* Pixelspace is 6/7 em wide and JetBrains Mono 0.6 em: at 0.7 the tree's pixel lines keep
+   JetBrains' columns. */
+.tree .glyph {
+  font-size: 0.7em;
+}
+.tree a,
+.tree .branch {
+  white-space: pre;
+}
+.tree a {
+  display: block;
+  padding: 0.05rem 0.4rem;
+  border-radius: 3px;
+  color: var(--fg);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tree a:hover {
+  background: var(--panel-2);
+  color: var(--active);
+}
+.tree a.active {
+  background: var(--select);
+  color: var(--active);
+}
+.tree a.active::after {
+  content: " ←";
+  color: var(--green);
+}
+.tree .root {
+  margin-bottom: 0.4rem;
+  color: var(--green);
+  font-weight: 700;
+}
+.tree .branch {
+  margin: 0.35rem 0 0;
+  padding: 0 0.4rem;
+  color: var(--label);
+}
+.tree .glyph {
+  color: var(--line);
+}
+[data-theme="light"] .tree .glyph {
+  color: var(--dim);
+}
+.side-foot {
+  margin-top: auto;
+  padding-top: 1.5rem;
+  font-size: 0.8rem;
+}
+
+/* ── content ────────────────────────────────────────────── */
+.main {
+  grid-area: main;
+  min-width: 0;
+  padding: clamp(1.2rem, 3vw, 3.5rem) clamp(1rem, 4vw, 5rem) 4rem;
+  outline: none;
+}
+.crumb {
+  margin: 0 0 0.4rem;
+  color: var(--label);
+  font-size: 0.85rem;
+}
+.doc-head h1 {
+  margin: 0;
+  font-size: clamp(1.6rem, 1.8vw + 0.9rem, 2.9rem);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+}
+.doc-head h1::before {
+  content: "# ";
+  color: var(--green);
+  text-shadow: var(--glow);
+}
+.lead {
+  margin: 0.8rem 0 0;
+  color: var(--dim);
+  font-size: 1.15rem;
+}
+.toc-inline {
+  margin: 1.5rem 0 0;
+  padding: 0.6rem 0.9rem;
+  border: 1px dashed var(--line);
+  border-radius: 4px;
+}
+.toc-inline summary {
+  cursor: pointer;
+  color: var(--label);
+}
+.toc-inline ul {
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.toc-inline .lvl-3 {
+  padding-left: 1.5rem;
+}
+@media (min-width: 1280px) {
+  .toc-inline {
+    display: none;
+  }
+}
+
+/* ── on this page ───────────────────────────────────────── */
+.toc {
+  grid-area: toc;
+  position: sticky;
+  top: 3.2rem;
+  display: none;
+  height: calc(100dvh - 3.2rem);
+  overflow-y: auto;
+  padding: 2.4rem clamp(0.8rem, 1.5vw, 2rem);
+  border-left: 1px solid var(--line);
+  font-size: 0.85rem;
+}
+@media (min-width: 1280px) {
+  .toc {
+    display: block;
+  }
+}
+.toc-title {
+  margin: 0 0 0.6rem;
+  color: var(--label);
+}
+.toc ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.toc a {
+  display: block;
+  padding: 0.15rem 0 0.15rem 0.7rem;
+  border-left: 2px solid var(--line);
+  color: var(--dim);
+  text-decoration: none;
+}
+.toc .lvl-3 a {
+  padding-left: 1.6rem;
+}
+.toc a:hover,
+.toc a.current {
+  border-left-color: var(--green);
+  color: var(--fg);
+}
+.to-top {
+  display: inline-block;
+  margin-top: 1.2rem;
+  color: var(--dim);
+  text-decoration: none;
+}
+
+/* ── prose ──────────────────────────────────────────────── */
+.prose {
+  margin-top: 2rem;
+}
+.prose > :first-child {
+  margin-top: 0;
+}
+.prose p,
+.prose ul,
+.prose ol,
+.prose table,
+.prose pre,
+.prose blockquote {
+  margin: 0 0 1.15rem;
+}
+.prose h2 {
+  margin: 2.8rem 0 1rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--line);
+  font-size: 1.45rem;
+  line-height: 1.3;
+}
+.prose h2::before {
+  content: "## ";
+  color: var(--amber);
+}
+.prose h3 {
+  margin: 2rem 0 0.7rem;
+  font-size: 1.12rem;
+}
+.prose h3::before {
+  content: "### ";
+  color: var(--dim);
+}
+.prose .anchor {
+  margin-left: 0.5rem;
+  color: var(--line);
+  text-decoration: none;
+  opacity: 0;
+}
+.prose h2:hover .anchor,
+.prose h3:hover .anchor,
+.prose .anchor:focus {
+  opacity: 1;
+  color: var(--green);
+}
+.prose a {
+  text-decoration: underline dotted;
+  text-underline-offset: 0.2em;
+}
+.prose a:hover {
+  text-decoration-style: solid;
+}
+.prose strong {
+  color: var(--fg);
+  font-weight: 700;
+}
+.prose ul {
+  padding-left: 1.6rem;
+  list-style: none;
+}
+.prose ul > li {
+  position: relative;
+}
+.prose ul > li::before {
+  content: "-";
+  position: absolute;
+  left: -1.2rem;
+  color: var(--green);
+}
+.prose ol {
+  padding-left: 1.8rem;
+}
+.prose ol > li::marker {
+  color: var(--green);
+}
+.prose li + li {
+  margin-top: 0.3rem;
+}
+.prose li > ul,
+.prose li > ol {
+  margin: 0.3rem 0 0;
+}
+.prose blockquote {
+  padding: 0.6rem 1rem;
+  border-left: 3px solid var(--green);
+  background: var(--panel);
+  color: var(--fg);
+}
+.prose blockquote > :last-child {
+  margin-bottom: 0;
+}
+.prose hr {
+  border: 0;
+  border-top: 1px dashed var(--line);
+  margin: 2.5rem 0;
+}
+.prose a code {
+  color: inherit;
+}
+.table-wrap {
+  margin: 0 0 1.15rem;
+  overflow-x: auto;
+}
+.prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95rem;
+}
+.table-wrap table {
+  margin: 0;
+}
+.prose th,
+.prose td {
+  padding: 0.45rem 0.8rem;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.prose th {
+  background: var(--panel);
+  color: var(--label);
+  font-weight: 400;
+  text-transform: lowercase;
+}
+
+/* code: a terminal pane with its language in the frame */
+.prose pre {
+  position: relative;
+  padding: 2.1rem 1.1rem 1rem;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: 0.9rem;
+  line-height: 1.55;
+  tab-size: 4;
+}
+.prose pre::before {
+  content: "── " attr(data-lang) " ";
+  position: absolute;
+  top: 0.45rem;
+  left: 1.1rem;
+  color: var(--dim);
+  font-size: 0.75rem;
+}
+.prose pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--fg);
+}
+
+/* Prism tokens, in terminal colours */
+.token.comment,
+.token.prolog {
+  color: var(--dim);
+  font-style: italic;
+}
+.token.string,
+.token.char,
+.token.attr-value {
+  color: var(--green);
+}
+.token.keyword,
+.token.atrule,
+.token.important {
+  color: var(--magenta);
+}
+.token.number,
+.token.boolean,
+.token.constant {
+  color: var(--label);
+}
+.token.function,
+.token.class-name,
+.token.macro {
+  color: var(--cyan);
+}
+.token.property,
+.token.key,
+.token.attr-name,
+.token.tag {
+  color: var(--label);
+}
+.token.punctuation,
+.token.operator {
+  color: var(--dim);
+}
+
+/* ── page footer ────────────────────────────────────────── */
+.doc-foot {
+  margin-top: 4rem;
+  padding-top: 1.5rem;
+  border-top: 1px dashed var(--line);
+}
+.pager {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+.pager a {
+  display: block;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--fg);
+  text-decoration: none;
+}
+.pager a:hover {
+  border-color: var(--green);
+  color: var(--green);
+}
+.pager .next {
+  text-align: right;
+}
+.pager .label {
+  display: block;
+  color: var(--dim);
+  font-size: 0.85rem;
+}
+.edit {
+  margin-top: 1.4rem;
+  font-size: 0.8rem;
+}
+@media (max-width: 640px) {
+  .pager {
+    grid-template-columns: 1fr;
+  }
+  .pager .next {
+    text-align: left;
+  }
+}
+
+/* ── the docs index: one listing per section ────────────── */
+.grid-ls {
+  display: grid;
+  gap: 1px;
+  padding: 1px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+}
+/* Each cell draws its own frame, so a row that isn't full leaves no coloured gap. */
+.grid-ls a {
+  display: block;
+  padding: 1.1rem 1.2rem;
+  box-shadow: 0 0 0 1px var(--line);
+  color: var(--fg);
+  text-decoration: none;
+}
+.grid-ls a:hover {
+  background: var(--panel);
+}
+.grid-ls .name {
+  display: block;
+  margin: 0.2rem 0;
+  color: var(--green);
+}
+.grid-ls .what {
+  color: var(--dim);
+  font-size: 0.9rem;
+}
+.ls-title {
+  margin: 2.4rem 0 0.8rem;
+  color: var(--label);
+  font-size: 1rem;
+  font-weight: 400;
+}

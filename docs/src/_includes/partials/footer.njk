@@ -1,0 +1,22 @@
+<footer class="site-foot">
+  <div class="foot-brand">
+    <a class="foot-mark pixel" href="/">soru</a>
+    <p class="dim">Move so fast you vanish here and appear there.</p>
+  </div>
+  <nav aria-label="footer">
+    <ul>
+      <li><a href="/docs/">Docs</a></li>
+      <li><a href="/docs/start/quickstart/">Quickstart</a></li>
+      <li><a href="/docs/reference/changelog/">Changelog</a></li>
+    </ul>
+    <ul>
+      <li><a href="{{ site.crate }}" target="_blank" rel="noopener">crates.io</a></li>
+      <li><a href="{{ site.repo }}/issues" target="_blank" rel="noopener">Issues</a></li>
+      <li><a href="{{ site.repo }}/blob/main/LICENSE" target="_blank" rel="noopener">MIT license</a></li>
+    </ul>
+  </nav>
+  <p class="socials">
+    {% for social in site.socials %}<a class="icon-btn" href="{{ social.url }}" target="_blank" rel="noopener me" aria-label="{{ social.label }}" title="{{ social.label }}">{% icon social.icon %}</a>{% endfor %}
+  </p>
+  <p class="foot-credits dim">Set in <a class="pixel" href="https://pixelspace.anirudha.dev" target="_blank" rel="noopener">Pixelspace</a> and JetBrains Mono.</p>
+</footer>

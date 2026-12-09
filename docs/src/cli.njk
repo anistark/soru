@@ -1,0 +1,94 @@
+---
+layout: layouts/page.njk
+kind: cli
+title: CLI
+description: "Every soru command, option and argument, in a terminal you can click through."
+permalink: /cli/
+---
+{# The web terminal. Every command is in the page (so it reads top to bottom without scripts,
+   and search finds it). With scripts, assets/ts/cli.ts shows one command at a time, builds the
+   command line from the rows that are switched on, and fills the explain and output panes. #}
+<div class="tui" data-tui>
+  <header class="tui-head">
+    <h1 class="tui-title pixel">soru<span class="dim">(1)</span></h1>
+    <nav class="tabs" aria-label="commands">
+      {% for cmd in cli.commands %}<a href="#{{ cmd.name }}" data-tab="{{ cmd.name }}"><kbd>{{ loop.index }}</kbd>{{ cmd.name }}</a>{% endfor %}
+    </nav>
+  </header>
+
+  <section class="pane pane-line" aria-label="the command">
+    <h2 class="pane-title">command</h2>
+    <p class="cmdline"><span class="prompt" aria-hidden="true">$ </span><code data-cmdline></code><span class="cursor" aria-hidden="true"></span></p>
+    <button class="copy" type="button" data-action="copy-command">copy</button>
+  </section>
+
+  <section class="pane pane-params" aria-label="arguments and options">
+    <h2 class="pane-title">arguments and options</h2>
+    <div class="pane-body">
+      {% for cmd in cli.commands %}
+      {% set rows = cmd | cliRows(cli) %}
+      <section class="cmd" id="{{ cmd.name }}" data-invoke="{{ cmd | cliInvocation }}">
+        <div class="explain cmd-about">
+          <h3><span class="prompt" aria-hidden="true">$ </span>{{ cmd | cliUsage }}</h3>
+          <p class="about">{{ cmd.about | inline | safe }}</p>
+          {{ cmd.detail | md | safe }}
+          {% if cmd.root %}
+          <dl class="choices">
+            {% for sub in cli.commands %}{% if not sub.root %}<dt><a href="#{{ sub.name }}">{{ sub.name }}</a></dt><dd>{{ sub.about | inline | safe }}</dd>{% endif %}{% endfor %}
+          </dl>
+          {% endif %}
+          {% if cmd.see %}<p class="see"><a href="{{ cmd.see.url }}">docs: {{ cmd.see.title }}</a></p>{% endif %}
+        </div>
+        <ul class="params">
+          {% for p in rows %}
+          {% if loop.first or rows[loop.index0 - 1].group != p.group %}<li class="group" aria-hidden="true">{{ p.group }}</li>{% endif %}
+          <li class="param" data-id="{{ p.id }}">
+            <button class="toggle" type="button" aria-pressed="{{ 'true' if p.on else 'false' }}" data-text="{{ p.sample if p.kind == 'arg' else p.long }}"{% if p.kind == 'option' and p.sample %} data-value="{{ p.sample }}"{% endif %}>
+              <span class="box" aria-hidden="true"></span><span class="label">{{ p.label }}</span>
+            </button>
+            {% if p.choices %}
+            <span class="chips">{% for c in p.choices %}<button class="chip" type="button" data-value="{{ c.value }}" aria-pressed="{{ 'true' if c.value == p.default else 'false' }}">{{ c.value }}</button>{% endfor %}</span>
+            {% endif %}
+            <p class="about">{{ p.about | inline | safe }}</p>
+            <div class="explain">
+              <h3>{{ p.label }}</h3>
+              <p class="about">{{ p.about | inline | safe }}</p>
+              {{ p.detail | md | safe }}
+              {% if p.choices %}
+              <dl class="choices">{% for c in p.choices %}<dt>{{ c.value }}</dt><dd>{{ c.about | inline | safe }}</dd>{% endfor %}</dl>
+              {% endif %}
+              {% if p.sample %}<p class="dim">in this example: <code>{{ p.sample }}</code></p>{% endif %}
+              {% if p.see %}<p class="see"><a href="{{ p.see.url }}">docs: {{ p.see.title }}</a></p>{% endif %}
+            </div>
+          </li>
+          {% endfor %}
+        </ul>
+        <div class="outputs">
+          {% for o in cmd | cliOutputs(cli, site) %}{{ o.text | terminal('data-when="' + o.when + '" data-exit="' + o.exit + '"') | safe }}{% endfor %}
+        </div>
+      </section>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="pane pane-explain" aria-label="explanation">
+    <h2 class="pane-title">explain</h2>
+    <div class="pane-body explain" data-explain aria-live="polite"></div>
+  </section>
+
+  <section class="pane pane-output" aria-label="sample output">
+    <h2 class="pane-title">sample output</h2>
+    <div class="pane-body" data-output></div>
+  </section>
+
+  <footer class="tui-keys" aria-label="keys">
+    <span class="exit" data-exit-code="0">exit 0</span>
+    <span><kbd>1</kbd><span class="dim">-</span><kbd>{{ cli.commands.length }}</kbd> command</span>
+    <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
+    <span><kbd>space</kbd> switch on or off</span>
+    <span><kbd>?</kbd> --help</span>
+    <span><kbd>c</kbd> copy</span>
+    <span><kbd>r</kbd> reset</span>
+    <span><kbd>/</kbd> search</span>
+  </footer>
+</div>

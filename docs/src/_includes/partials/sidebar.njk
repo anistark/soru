@@ -1,7 +1,7 @@
 <div class="scrim" data-action="close-menu" hidden></div>
 <aside id="sidebar" class="sidebar" aria-label="documentation">
   <nav class="tree">
-    <a class="root {% if page.url == '/' %}active{% endif %}" href="/" {% if page.url == '/' %}aria-current="page"{% endif %}>~/soru-docs</a>
+    <a class="root {% if page.url == '/docs/' %}active{% endif %}" href="/docs/" {% if page.url == '/docs/' %}aria-current="page"{% endif %}>~/docs</a>
     {% for section in sections %}
       {% set pages = collections.docs | inSection(section.id) %}
       {% set lastSection = loop.last %}
@@ -15,7 +15,6 @@
   </nav>
   <div class="side-foot">
     <p><span class="dim">$</span> cargo install soru</p>
-    <p class="dim">v{{ site.version }} · <a href="{{ site.crate }}" target="_blank" rel="noopener">crates.io</a> · <a href="{{ site.repo }}" target="_blank" rel="noopener">github</a></p>
-    <p class="dim">set in <a class="credit" href="https://pixelspace.anirudha.dev" target="_blank" rel="noopener">Pixelspace</a> and JetBrains Mono</p>
+    {% include "partials/credits.njk" %}
   </div>
 </aside>

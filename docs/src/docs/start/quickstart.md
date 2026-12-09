@@ -3,7 +3,6 @@ title: "Quickstart"
 description: "Push a folder, pull it back, and keep it in sync, in five minutes."
 section: start
 order: 2
-home: true
 ---
 
 ## Push a folder
@@ -18,7 +17,7 @@ soru: pushed 1dcc2abe268f to main:soru (on top of ebb101e4c75e)
   https://github.com/anistark/docs/tree/main/soru
 ```
 
-The path `soru` in the repository now holds exactly your folder: one new commit on top of `main`, nothing else touched. `anistark/docs` is shorthand for `https://github.com/anistark/docs.git`. Any URL git understands works, see [Target syntax](/reference/targets/).
+The path `soru` in the repository now holds exactly your folder: one new commit on top of `main`, nothing else touched. `anistark/docs` is shorthand for `https://github.com/anistark/docs.git`. Any URL git understands works, see [Target syntax](/docs/reference/targets/).
 
 ## Look before you push
 
@@ -51,10 +50,10 @@ Only that folder's files are downloaded. The folder is tracked too, so a later `
 
 ## Share a folder with other people
 
-Two people (or a person and a CI job) can push to the same path. soru sends only your changes since your last sync and keeps everyone else's. If you both changed the same file, the push stops with exit code 3, and `soru pull --merge` brings their side in. See [Track and sync](/guides/sync/).
+Two people (or a person and a CI job) can push to the same path. soru sends only your changes since your last sync and keeps everyone else's. If you both changed the same file, the push stops with exit code 3, and `soru pull --merge` brings their side in. See [Track and sync](/docs/guides/sync/).
 
 ## Next
 
-- [Push](/guides/push/): modes, messages, authors, deletions
-- [Review flows](/guides/review/): push to a branch and open a pull request
-- [Automation](/automation/json/): `--json`, the GitHub Action, the MCP server
+- [Push](/docs/guides/push/): modes, messages, authors, deletions
+- [Review flows](/docs/guides/review/): push to a branch and open a pull request
+- [Automation](/docs/automation/json/): `--json`, the GitHub Action, the MCP server

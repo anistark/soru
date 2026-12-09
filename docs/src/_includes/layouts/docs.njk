@@ -1,0 +1,12 @@
+---
+layout: layouts/base.njk
+---
+{# The docs frame: the file tree, the page, and "on this page". #}
+{% set toc = content | toc %}
+<div class="shell">
+  {% include "partials/sidebar.njk" %}
+  <main id="content" class="main" tabindex="-1">
+    {{ content | safe }}
+  </main>
+  {% if toc.length %}{% include "partials/toc.njk" %}{% endif %}
+</div>

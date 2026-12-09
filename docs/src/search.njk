@@ -2,5 +2,8 @@
 permalink: /search.json
 eleventyExcludeFromCollections: true
 ---
-[{% for p in collections.docs %}{"url": {{ p.url | dump | safe }}, "title": {{ p.data.title | dump | safe }}, "section": {{ p.data.section | sectionTitle | dump | safe }}, "headings": {{ p.templateContent | toc | dump | safe }}, "text": {{ p.templateContent | plain | dump | safe }}}{% if not loop.last %},
+{# One entry per docs page and per command of the web terminal. A heading's link is the
+   entry's url (up to its #) plus the heading's id. #}
+[{% for cmd in cli.commands %}{"url": {{ ("/cli/#" + cmd.name) | dump | safe }}, "title": {{ (cmd | cliInvocation) | dump | safe }}, "section": "cli", "headings": [{% for p in cmd | cliRows(cli) %}{"level": 2, "id": {{ (cmd.name + "/" + p.id) | dump | safe }}, "text": {{ (p.label + " " + p.about) | dump | safe }}}{% if not loop.last %}, {% endif %}{% endfor %}], "text": {{ (cmd.about + " " + (cmd.detail | md | plain)) | dump | safe }}},
+{% endfor %}{% for p in collections.docs %}{"url": {{ p.url | dump | safe }}, "title": {{ p.data.title | dump | safe }}, "section": {{ p.data.section | sectionTitle | dump | safe }}, "headings": {{ p.templateContent | toc | dump | safe }}, "text": {{ p.templateContent | plain | dump | safe }}}{% if not loop.last %},
 {% endif %}{% endfor %}]

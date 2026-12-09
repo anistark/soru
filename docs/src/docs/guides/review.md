@@ -3,7 +3,6 @@ title: "Review flows"
 description: "Push to a branch, open a pull request, sign commits, add trailers."
 section: guides
 order: 3
-home: true
 ---
 
 ## Open a pull request

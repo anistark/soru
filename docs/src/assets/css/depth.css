@@ -1,0 +1,249 @@
+/* Exploded views: a thing drawn as its pieces, lifted apart in depth and seen from above at
+   an angle. Used for the repository (partials/stack.njk) and the target (lib/bullseye.ts).
+
+   --spread  how far apart the pieces are: 0 is assembled, 1 fully exploded
+   --px --py where the pointer is, -1 to 1: the view leans a little towards it (ts/depth.ts)
+   --p       how far an act is from the middle of the window, for parallax (ts/depth.ts) */
+
+.scene3d {
+  display: grid;
+  place-items: center;
+  /* room above for the pieces that lift */
+  padding: calc(3 * var(--gap, 5.5rem)) 0 3rem;
+  perspective: 1600px;
+}
+.stack {
+  /* the view: tipped back by --rx, turned by --rz */
+  --rx: 54deg;
+  --rz: -40deg;
+  --gap: 5.5rem;
+  --spread: var(--near, 1);
+  position: relative;
+  width: min(58%, 22rem);
+  aspect-ratio: 1;
+  transform: rotateX(calc(var(--rx) + var(--py, 0) * 5deg)) rotateZ(calc(var(--rz) + var(--px, 0) * 8deg));
+  transform-style: preserve-3d;
+}
+.stack * {
+  transform-style: preserve-3d;
+}
+/* Text stands up and faces you, wherever its piece is. This undoes the stack's own turn. */
+.face {
+  position: absolute;
+  font-weight: 400;
+  white-space: nowrap;
+  transform: rotateZ(calc(0deg - var(--rz) - var(--px, 0) * 8deg)) rotateX(calc(0deg - var(--rx) - var(--py, 0) * 5deg));
+  transform-origin: 0 100%;
+}
+
+/* ── the repository ─────────────────────────────────────── */
+.plate {
+  position: absolute;
+  inset: 0;
+  transform: translateZ(calc(var(--z) * var(--spread) * var(--gap)));
+}
+.plate-files {
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.plate-files canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.plate-commit {
+  border: 2px dashed var(--line);
+}
+/* all of the listings, when an engine reads them all */
+.plate-listings {
+  border: 1px solid transparent;
+  transition:
+    background-color 0.4s,
+    border-color 0.4s;
+}
+.repo .plate-listings.is-on {
+  background: color-mix(in srgb, var(--green) 14%, transparent);
+}
+.plate-name {
+  left: 102%;
+  bottom: 4%;
+  color: var(--dim);
+  font-size: 0.75rem;
+}
+/* The listings step across their plate, corner to corner, and the folder comes after the
+   last of them (--depth of them, when the path is shorter). */
+.tile {
+  position: absolute;
+  left: calc(5% + var(--i) * 13%);
+  top: calc(5% + var(--i) * 13%);
+  width: 12%;
+  aspect-ratio: 1;
+  border: 2px solid var(--line);
+  background: var(--bg);
+}
+.tile[hidden] {
+  display: none;
+}
+/* A listing's name hangs below it, every other one a line lower so neighbours don't collide. */
+.tile .face {
+  left: -40%;
+  top: 150%;
+  color: var(--dim);
+  font-size: 0.72rem;
+  transform-origin: 0 0;
+}
+.tile:nth-child(even) .face {
+  left: -110%;
+  top: 220%;
+}
+.plate-folder .tile .face {
+  left: 130%;
+  top: auto;
+  bottom: 20%;
+  transform-origin: 0 100%;
+}
+.plate-folder .tile {
+  --i: var(--depth, 6);
+  border-color: transparent;
+  background: transparent;
+}
+.plate-folder .tile > .face {
+  color: transparent;
+}
+
+/* What a push touches lights up: soru's in green and amber, a clone's in red. */
+.repo .is-on {
+  border-color: var(--green);
+}
+.repo .tile.is-on {
+  background: color-mix(in srgb, var(--green) 35%, var(--bg));
+}
+.repo .is-on > .face {
+  color: var(--fg);
+}
+.repo .plate-folder .is-on {
+  border-color: var(--amber);
+  background: var(--amber);
+}
+.repo .plate-folder .is-on > .face {
+  color: var(--amber);
+}
+.repo.is-clone .is-on {
+  border-color: var(--red);
+}
+.repo.is-clone .tile.is-on {
+  background: color-mix(in srgb, var(--red) 45%, var(--bg));
+}
+
+/* ── the target ─────────────────────────────────────────── */
+/* Seen from the front and less steeply, so a shot's angle still reads as an angle. */
+.target {
+  --rx: 46deg;
+  --rz: 0deg;
+  width: min(92%, 34rem);
+}
+.ring,
+.shot {
+  position: absolute;
+  /* the middle is highest: ring 1 lifts four steps, ring 5 stays on the ground */
+  --lift: calc((5 - var(--k)) * var(--spread) * var(--gap) * 0.24);
+}
+.ring {
+  left: 50%;
+  top: 50%;
+  width: calc(var(--k) * 20%);
+  aspect-ratio: 1;
+  border: 2px solid var(--line);
+  border-radius: 50%;
+  transform: translate(-50%, -50%) translateZ(var(--lift));
+}
+.ring.bull {
+  border-color: var(--green);
+  background: color-mix(in srgb, var(--green) 30%, var(--panel));
+}
+.ring .face {
+  left: 50%;
+  top: 0;
+  color: var(--dim);
+  font-size: 0.7rem;
+}
+.shot {
+  left: var(--x);
+  top: var(--y);
+  width: 0.9rem;
+  height: 0.9rem;
+  background: currentColor;
+  color: var(--red);
+  outline: none;
+  transform: translate(-50%, -50%) translateZ(calc(var(--lift) + 2px));
+}
+.shot[data-method^="soru"] {
+  color: var(--green);
+}
+.shot .face {
+  left: 160%;
+  bottom: 0;
+  font-size: 1.3rem;
+  line-height: 1;
+}
+.shot.is-on {
+  box-shadow:
+    0 0 0 4px var(--bg),
+    0 0 0 6px currentColor;
+}
+
+/* ── parallax ───────────────────────────────────────────── */
+/* An act's heading and its picture drift at different rates as the act crosses the window. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-parallax] > h2,
+  [data-parallax] > .brief {
+    transform: translateY(calc(var(--p, 0) * -2.5rem));
+  }
+  [data-parallax] [data-far] {
+    transform: translateY(calc(var(--p, 0) * 4rem));
+  }
+}
+
+/* On a phone the pieces' names need room on the right, and the shots' sizes less of it. */
+@media (max-width: 640px) {
+  .repo {
+    width: 46%;
+    margin-right: 24%;
+    --gap: 4.2rem;
+  }
+  .shot .face {
+    font-size: 0.95rem;
+  }
+}
+
+/* ── smoothness ─────────────────────────────────────────── */
+/* Pieces change by colour, never by opacity (that would flatten their labels). A piece
+   lights up gently, each listing a beat after the one before, and goes dark at once, so a
+   re-run starts clean. The folder glides when the path gets deeper or shallower. */
+@media (prefers-reduced-motion: no-preference) {
+  .stack {
+    will-change: transform;
+  }
+  .tile,
+  .plate-commit,
+  .tile > .face {
+    transition:
+      background-color 0.12s,
+      border-color 0.12s,
+      color 0.12s,
+      left 0.45s cubic-bezier(0.2, 0.8, 0.2, 1),
+      top 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .repo .is-on,
+  .repo .is-on > .face {
+    transition-duration: 0.4s, 0.4s, 0.4s, 0.45s, 0.45s;
+    transition-delay: calc(var(--i, 0) * 50ms);
+  }
+  .repo .plate-folder .is-on,
+  .repo .plate-commit.is-on {
+    transition-delay: 0s;
+  }
+  .shot {
+    transition: box-shadow 0.2s;
+  }
+}

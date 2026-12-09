@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["eleventy.config.ts", "src/**/*.ts", "scripts/**/*.ts"]
+  "include": ["eleventy.config.ts", "lib/**/*.ts", "src/**/*.ts", "scripts/**/*.ts"]
 }

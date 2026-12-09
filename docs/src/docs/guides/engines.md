@@ -3,7 +3,6 @@ title: "Engines"
 description: "The system git, or the built-in engine that needs no git and downloads kilobytes."
 section: guides
 order: 4
-home: true
 ---
 
 ## Two ways to talk to Git
@@ -29,7 +28,7 @@ The native engine's download grows with how deep the path is, not with how big t
 | `--engine git` | 3 MB | 3 MB | 3 MB | 3 MB |
 | `--engine native` | 3 KB | 6 KB | 12 KB | 25 KB |
 
-The native engine makes one round trip per level of the path, so on a fast network a deep path can take a second longer, for a hundredth of the bytes. See [Benchmarks](/reference/benchmarks/).
+The native engine makes one round trip per level of the path, so on a fast network a deep path can take a second longer, for a hundredth of the bytes. See [Benchmarks](/docs/reference/benchmarks/).
 
 ## Credentials on the native engine
 

@@ -11,4 +11,11 @@ export default {
   repo: "https://github.com/anistark/soru",
   crate: "https://crates.io/crates/soru",
   edit: "https://github.com/anistark/soru/edit/main/docs/src/",
+  /** The footer's icons. */
+  socials: [
+    { icon: "github", label: "soru on GitHub", url: "https://github.com/anistark/soru" },
+    { icon: "x", label: "Ani on X", url: "https://x.com/kranirudha" },
+    { icon: "mastodon", label: "Ani on Fosstodon", url: "https://fosstodon.org/@ani" },
+    { icon: "discord", label: "nullorder on Discord", url: "https://discord.gg/AJMEeFXxXy" },
+  ],
 };

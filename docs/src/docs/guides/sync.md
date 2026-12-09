@@ -3,7 +3,6 @@ title: "Track and sync"
 description: "Pull a folder down, keep it in sync, and resolve changes made on both sides."
 section: guides
 order: 2
-home: true
 ---
 
 ## Tracked folders

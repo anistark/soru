@@ -1,1 +1,1 @@
-{ "layout": "layouts/doc.njk", "permalink": "/{{ section }}/{{ page.fileSlug }}/" }
+{ "layout": "layouts/doc.njk", "permalink": "/docs/{{ section }}/{{ page.fileSlug }}/" }

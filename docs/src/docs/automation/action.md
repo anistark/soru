@@ -3,7 +3,6 @@ title: "GitHub Action"
 description: "Publish a folder from a workflow in one step, with the result as step outputs."
 section: automation
 order: 2
-home: true
 ---
 
 ## Usage
@@ -49,7 +48,7 @@ The action installs soru with `cargo install` (cached between runs) and runs `so
 | `status` | `pushed`, `up-to-date` or `dry-run` |
 | `commit` | The new commit's id |
 | `pull-request-url` | The pull request's link, with `pr` |
-| `error-code` | The [error code](/reference/errors/) on failure |
+| `error-code` | The [error code](/docs/reference/errors/) on failure |
 | `result` | The full JSON result |
 
 ## Tokens and permissions

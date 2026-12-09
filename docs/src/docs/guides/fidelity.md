@@ -3,7 +3,6 @@ title: "What gets committed"
 description: "Line endings, Git LFS, submodules, symlinks and case: the commit a careful clone would make."
 section: guides
 order: 5
-home: true
 ---
 
 soru commits what a careful clone, edit and commit would have. The test suite checks that literally: it builds the same change in a real clone with git and git-lfs, and compares the trees.

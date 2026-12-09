@@ -3,7 +3,6 @@ title: "JSON output"
 description: "One JSON object per command, with a stable error code, for scripts and CI."
 section: automation
 order: 1
-home: true
 ---
 
 ## --json
@@ -40,7 +39,7 @@ $ soru --json push ./site anistark/soru@main:docs
 {"ok":false,"command":"push","error":{"code":"conflict","exit":3,"message":"conflict: docs changed on main since ebb101e4c75e (now 9e0b41c27d20), so nothing was pushed","details":["M  docs/index.html"],"hint":"bring those changes into your folder, then push again"}}
 ```
 
-`error.code` is stable, so scripts can branch on it: see [Exit and error codes](/reference/errors/). When the main work succeeded but something after it didn't (a pull request that couldn't be opened, files a pull left in conflict), the object has both the report and the `error`, with `ok: false`.
+`error.code` is stable, so scripts can branch on it: see [Exit and error codes](/docs/reference/errors/). When the main work succeeded but something after it didn't (a pull request that couldn't be opened, files a pull left in conflict), the object has both the report and the `error`, with `ok: false`.
 
 ## In a script
 

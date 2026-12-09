@@ -3,7 +3,6 @@ title: "Push"
 description: "Put a folder at an exact path in a repository, as one commit, without a clone."
 section: guides
 order: 1
-home: true
 ---
 
 ## The basics
@@ -39,7 +38,7 @@ $ soru push --mode overlay ./results https://gitlab.com/team/data@main:runs/2026
 | `-m, --message <msg>` | Commit message (default `soru: update <path>`) |
 | `--author "Name <email>"` | Commit author (default your git identity) |
 | `-y, --yes` | Don't ask before deleting more than 10 files upstream |
-| `--branch <name>` | Push to this branch instead, see [Review flows](/guides/review/) |
+| `--branch <name>` | Push to this branch instead, see [Review flows](/docs/guides/review/) |
 | `--pr` | Push to a branch and open a pull request |
 | `--sign`, `--no-sign` | Sign the commit or not (default git's `commit.gpgsign`) |
 | `--signoff` | Add a `Signed-off-by:` trailer |
@@ -69,7 +68,7 @@ In replace mode, soru asks before deleting more than 10 files upstream. Without 
 - `.gitignore` files inside your folder are honoured, and so is a `.soruignore` (files that stay local).
 - The executable bit and symlinks are kept. A symlink is pushed as a link, never followed.
 - Nested git repositories inside the folder are left out with a warning.
-- The folder's `.gitattributes` apply (line endings, Git LFS). See [What gets committed](/guides/fidelity/).
+- The folder's `.gitattributes` apply (line endings, Git LFS). See [What gets committed](/docs/guides/fidelity/).
 
 ## When the branch moves
 
@@ -78,4 +77,4 @@ Every push is a compare-and-swap: it lands only if the branch is still where sor
 - **They changed another path:** soru rebuilds its commit on the new tip and tries again, up to 3 times.
 - **They changed your path:** soru stops with exit code 3 and lists their changes. Nothing is pushed.
 
-A tracked folder is checked again file by file instead, see [Track and sync](/guides/sync/).
+A tracked folder is checked again file by file instead, see [Track and sync](/docs/guides/sync/).

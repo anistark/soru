@@ -1,0 +1,82 @@
+{
+  "repo": "torvalds/linux",
+  "files": 97399,
+  "path": [
+    "linux/",
+    "drivers/",
+    "gpu/",
+    "drm/",
+    "i915/",
+    "display/"
+  ],
+  "folder": "reports/",
+  "clone": {
+    "mb": 301,
+    "seconds": 139
+  },
+  "soru": {
+    "seconds": 3,
+    "git_mb": 3.3,
+    "native_kb": [
+      2.6,
+      6.4,
+      6.8,
+      11.7,
+      16.2,
+      25.0
+    ]
+  },
+  "methods": [
+    {
+      "id": "clone",
+      "name": "git clone --depth=1, copy, commit, push",
+      "size": "301 MB",
+      "kb": 301000,
+      "angle": 225,
+      "any_host": true,
+      "one_command": false,
+      "no_git": false
+    },
+    {
+      "id": "partial",
+      "name": "a blobless clone and git plumbing, by hand",
+      "size": "3.3 MB",
+      "kb": 3300,
+      "angle": 295,
+      "any_host": true,
+      "one_command": false,
+      "no_git": false
+    },
+    {
+      "id": "api",
+      "name": "a host's own API",
+      "size": "",
+      "kb": null,
+      "angle": 0,
+      "any_host": false,
+      "one_command": false,
+      "no_git": true
+    },
+    {
+      "id": "soru-git",
+      "name": "soru push",
+      "size": "3.3 MB",
+      "kb": 3300,
+      "angle": 150,
+      "any_host": true,
+      "one_command": true,
+      "no_git": false
+    },
+    {
+      "id": "soru",
+      "name": "soru push --engine native",
+      "size": "25 KB",
+      "kb": 25,
+      "angle": 45,
+      "any_host": true,
+      "one_command": true,
+      "no_git": true
+    }
+  ],
+  "folders": 6336
+}

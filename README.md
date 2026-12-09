@@ -23,7 +23,7 @@ soru push ./reports anistark/soru@main:data/reports
 
 soru fetches the tip commit's trees (never the files), grafts your folder in at the path you name, and pushes a single commit on top. If someone else changed that path in the meantime, it stops and tells you. If they changed something else, it retries on the new tip. It never force-pushes.
 
-**Documentation:** [anistark.github.io/soru](https://anistark.github.io/soru/)
+**Documentation:** [anistark.github.io/soru](https://anistark.github.io/soru/) · every command and option in the [web terminal](https://anistark.github.io/soru/cli/)
 
 ## Why
 

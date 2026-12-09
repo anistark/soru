@@ -1,0 +1,19 @@
+---
+layout: layouts/docs.njk
+title: Docs
+description: "How soru works and how to use it: guides, automation and reference."
+permalink: /docs/
+---
+<header class="doc-head">
+  <p class="crumb">~/docs</p>
+  <h1>Docs</h1>
+  <p class="lead">How soru works and how to use it, guide by guide. For every command, option and argument, open the <a href="/cli/">web terminal</a>.</p>
+</header>
+{% for section in sections %}
+<h2 class="ls-title" id="{{ section.id }}">{{ section.title }}/</h2>
+<nav class="grid-ls" aria-label="{{ section.title }}">
+  {% for p in collections.docs | inSection(section.id) %}
+  <a href="{{ p.url }}"><span class="name">{{ p.fileSlug }}</span><span class="what">{{ p.data.description }}</span></a>
+  {% endfor %}
+</nav>
+{% endfor %}

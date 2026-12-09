@@ -1,0 +1,23 @@
+{# A repository as an exploded view: its pieces lifted apart in depth (css/depth.css).
+   From the bottom: every file, the folder listings on the way to the path, your folder, and
+   the commit that goes on top. Scripts light the pieces a push touches. #}
+{% macro stack(bench, name, listings) %}
+<div class="scene3d" data-scene3d>
+  <div class="stack repo" data-stack="{{ name }}">
+    <div class="plate plate-files" style="--z: 0">
+      <canvas data-files aria-hidden="true"></canvas>
+      <b class="face plate-name">{{ bench.files | thousands }} files</b>
+    </div>
+    <div class="plate plate-listings" style="--z: 1">
+      {% for folder in bench.path %}<i class="tile" style="--i: {{ loop.index0 }}"><b class="face">{{ folder }}</b></i>{% endfor %}
+      <b class="face plate-name">{{ listings or (bench.path.length + " folder listings") }}</b>
+    </div>
+    <div class="plate plate-folder" style="--z: 2">
+      <i class="tile" data-folder><b class="face">{{ bench.folder }}</b></i>
+    </div>
+    <div class="plate plate-commit" style="--z: 3">
+      <b class="face plate-name">1 commit on top</b>
+    </div>
+  </div>
+</div>
+{% endmacro %}

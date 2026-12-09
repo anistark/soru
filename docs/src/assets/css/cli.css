@@ -1,0 +1,352 @@
+/* The web terminal (/cli/). Without scripts it's a page of commands, top to bottom. With them
+   (html.js) it's a TUI: tabs, the command line, and three panes that fill the window. */
+
+.page-cli {
+  padding: 0;
+}
+.tui {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.1rem 1rem;
+  padding: 1.1rem clamp(0.8rem, 2vw, 2rem) 0.9rem;
+}
+.tui-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1.5rem;
+}
+.tui-title {
+  margin: 0;
+  color: var(--green);
+  font-size: 1.4rem;
+  line-height: 1;
+  text-shadow: var(--glow);
+}
+.tabs {
+  display: flex;
+  gap: 0.4rem;
+  min-width: 0;
+  overflow-x: auto;
+}
+.tabs a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.2rem 0.8rem 0.2rem 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--fg);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.tabs a:hover,
+.tabs a[aria-current] {
+  border-color: var(--green);
+  color: var(--green);
+}
+.tabs a[aria-current] {
+  background: var(--panel);
+}
+
+/* ── panes ──────────────────────────────────────────────── */
+.pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.pane:focus-within {
+  border-color: var(--green);
+}
+.pane-title {
+  position: absolute;
+  top: -0.8em;
+  left: 0.8rem;
+  margin: 0;
+  padding: 0 0.5em;
+  background: var(--bg);
+  color: var(--label);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+.pane-body {
+  flex: 1;
+  min-height: 0;
+  padding: 1rem 1.1rem;
+  overflow: auto;
+}
+.pane-line {
+  flex-direction: row;
+  align-items: center;
+  padding: 0.8rem 1.1rem 0.7rem;
+}
+.cmdline {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-x: auto;
+  font-size: 1.05rem;
+  white-space: nowrap;
+}
+.cmdline .prompt {
+  color: var(--green);
+}
+.pane-output {
+  background: var(--panel);
+}
+.pane-output .pane-title {
+  background: linear-gradient(var(--bg) 50%, var(--panel) 50%);
+}
+.pane-output pre,
+.outputs pre {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ── a command's rows ───────────────────────────────────── */
+.params {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.params .group {
+  margin: 1rem 0 0.2rem;
+  color: var(--dim);
+  font-size: 0.75rem;
+}
+.params .group::before {
+  content: "── ";
+  color: var(--line);
+}
+.params .group:first-child {
+  margin-top: 0;
+}
+.param {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.8rem;
+  padding: 0.25rem 0.6rem;
+  border-left: 2px solid transparent;
+  border-radius: 0 4px 4px 0;
+}
+.param:hover {
+  background: var(--panel);
+}
+.param.is-focused {
+  border-left-color: var(--green);
+  background: var(--select);
+}
+.toggle {
+  display: inline-flex;
+  gap: 0.6rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.toggle:focus-visible {
+  outline: none;
+}
+.box::before {
+  content: "[ ]";
+  color: var(--dim);
+}
+.toggle[aria-pressed="true"] .box::before {
+  content: "[x]";
+  color: var(--green);
+}
+.toggle[aria-pressed="true"] .label {
+  color: var(--green);
+}
+.chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.chip {
+  padding: 0 0.5em;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.chip:hover,
+.chip[aria-pressed="true"] {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+.param > .about {
+  flex-basis: 100%;
+  margin: 0 0 0 2.4rem;
+  color: var(--dim);
+  font-size: 0.8rem;
+}
+.param > .explain {
+  flex-basis: 100%;
+  margin: 0.5rem 0 0.8rem 2.4rem;
+}
+
+/* ── an explanation ─────────────────────────────────────── */
+.explain h3 {
+  margin: 0 0 0.5rem;
+  color: var(--green);
+  font-size: 1.15rem;
+  overflow-wrap: anywhere;
+}
+.explain h3 .prompt {
+  color: var(--dim);
+}
+.explain p {
+  margin: 0 0 0.9rem;
+}
+.explain .about {
+  color: var(--label);
+}
+.explain .about code {
+  color: inherit;
+}
+.choices {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.3rem 1.2rem;
+  margin: 0 0 0.9rem;
+}
+.choices dt {
+  color: var(--cyan);
+}
+.choices dd {
+  margin: 0;
+  color: var(--dim);
+}
+.see {
+  margin-bottom: 0;
+}
+.see a::after {
+  content: " →";
+}
+
+/* ── the key bar ────────────────────────────────────────── */
+.tui-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1.4rem;
+  color: var(--dim);
+  font-size: 0.8rem;
+}
+.tui-keys kbd + kbd {
+  margin-left: 0.2rem;
+}
+.exit {
+  color: var(--green);
+}
+.exit:not([data-exit-code="0"]) {
+  color: var(--red);
+}
+
+/* ── without scripts: a page ────────────────────────────── */
+html:not(.js) :is(.pane-line, .pane-explain, .pane-output, .tui-keys) {
+  display: none;
+}
+html:not(.js) .cmd + .cmd {
+  margin-top: 3rem;
+  padding-top: 2rem;
+  border-top: 1px dashed var(--line);
+}
+html:not(.js) .outputs pre {
+  margin-top: 1rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+}
+html:not(.js) .outputs pre::before {
+  content: "$ " attr(data-when) "  → exit " attr(data-exit) "\A";
+  color: var(--dim);
+}
+
+/* ── with scripts: a TUI ────────────────────────────────── */
+.js .cmd[hidden],
+.js .outputs,
+.js .param > .explain {
+  display: none;
+}
+.js .param > .about {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.js .cmd-about {
+  margin-bottom: 1.2rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px dashed var(--line);
+}
+/* Narrow screens: one column, and a row explains itself in place. */
+@media (max-width: 899.98px) {
+  .js .pane-explain,
+  .js .param.is-focused > .about,
+  .tui-keys span:not(.exit) {
+    display: none;
+  }
+  .js .param.is-focused > .explain {
+    display: block;
+  }
+  .js .pane-line {
+    position: sticky;
+    top: 3.6rem;
+    z-index: 5;
+    background: var(--bg);
+  }
+}
+@media (min-width: 900px) {
+  .js .tui {
+    height: calc(100dvh - 3.2rem);
+    grid-template-columns: minmax(20rem, 0.8fr) minmax(0, 1.4fr);
+    grid-template-rows: auto auto minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-areas: "head head" "line line" "params explain" "params output" "keys keys";
+  }
+  .js .tui-head {
+    grid-area: head;
+  }
+  .js .pane-line {
+    grid-area: line;
+  }
+  .js .pane-params {
+    grid-area: params;
+  }
+  .js .pane-explain {
+    grid-area: explain;
+  }
+  .js .pane-output {
+    grid-area: output;
+  }
+  .js .tui-keys {
+    grid-area: keys;
+  }
+  .js .cmd-about {
+    display: none;
+  }
+}
+/* Wide screens: the three panes side by side. */
+@media (min-width: 1800px) {
+  .js .tui {
+    grid-template-columns: minmax(20rem, 0.7fr) minmax(0, 1fr) minmax(0, 1.3fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "head head head" "line line line" "params explain output" "keys keys keys";
+  }
+}

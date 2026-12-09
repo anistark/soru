@@ -1,0 +1,28 @@
+---
+layout: layouts/page.njk
+kind: lost
+title: "404"
+description: "There is nothing at this address."
+permalink: /404.html
+eleventyExcludeFromCollections: true
+---
+<section class="lost">
+  <p class="lost-code pixel" aria-hidden="true">404</p>
+  <h1>Nothing at this path.</h1>
+  <p class="dim">soru looked, and the remote has no such page.</p>
+  <p hidden>The docs moved under <code>/docs/</code>. This page is now at <a data-moved href="/docs/"></a></p>
+  {% window "~" %}
+  {% terminal %}
+$ soru pull anistark/soru@site:{path}
+soru: fetching site from https://github.com/anistark/soru.git
+soru: error: there is nothing at {path}
+hint: go home, open the web terminal, read the docs, or press / to search
+{% endterminal %}
+  {% endwindow %}
+  <div class="ctas">
+    <a class="btn primary" href="/">cd ~</a>
+    <a class="btn" href="/cli/">./cli</a>
+    <a class="btn" href="/docs/">./docs</a>
+    <button class="btn" type="button" data-action="search">grep -ri</button>
+  </div>
+</section>

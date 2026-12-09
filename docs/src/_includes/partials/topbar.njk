@@ -1,23 +1,24 @@
+{% set nav = [{ url: "/cli/", name: "cli" }, { url: "/docs/", name: "docs" }] %}
 <header class="topbar">
   <button class="menu-btn" type="button" aria-label="open the navigation" aria-controls="sidebar" aria-expanded="false" data-action="menu">
     <span aria-hidden="true">≡</span>
   </button>
   <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
-  <a class="brand" href="/">
+  <a class="brand" href="/" aria-label="soru, home">
     <img class="logo logo-dark" src="/assets/soru-dark.svg" alt="" width="20" height="20">
     <img class="logo logo-light" src="/assets/soru-light.svg" alt="" width="20" height="20">
-    <span class="prompt-line"><span class="user">soru</span><span class="dim">@</span><span class="host">docs</span><span class="dim">:</span><span class="path">{{ page.url | shellPath }}</span><span class="dim">$</span><span class="cursor" aria-hidden="true"></span></span>
+    <span class="prompt-line"><span class="user">soru</span><span class="dim">@</span><span class="host">{{ page.url | shellHost }}</span><span class="dim">:</span><span class="path">{{ page.url | shellPath }}</span><span class="dim">$</span></span>
   </a>
+  <span class="version hide-sm">v{{ site.version }}</span>
+  <nav class="top-nav" aria-label="site">
+    {% for item in nav %}<a href="{{ item.url }}" {% if page.url.startsWith(item.url) %}class="active" aria-current="{{ 'page' if page.url == item.url else 'true' }}"{% endif %}>{{ item.name }}</a>{% endfor %}
+  </nav>
   <div class="top-actions">
-    <button class="icon-btn" type="button" data-action="search" aria-label="search the docs" title="search (/ or ⌘K)">
+    <button class="icon-btn" type="button" data-action="search" aria-label="search" title="search (/ or ⌘K)">
       {% icon "search" %}
     </button>
     <button class="icon-btn" type="button" data-action="theme" aria-label="switch between dark and light" title="switch theme">
       <span class="theme-dark">{% icon "moon" %}</span><span class="theme-light">{% icon "sun" %}</span>
     </button>
-    <a class="icon-btn" href="{{ site.repo }}" target="_blank" rel="noopener" aria-label="soru on GitHub" title="GitHub">
-      {% icon "github" %}
-    </a>
-    <span class="version hide-sm">v{{ site.version }}</span>
   </div>
 </header>

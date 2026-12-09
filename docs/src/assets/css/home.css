@@ -1,0 +1,566 @@
+/* The landing page and the 404. The landing page is a story in four acts (index.njk): the
+   first runs by scrolling over a canvas (ts/field.ts), the rest are pictures you can work. */
+
+.page-home {
+  --pad: clamp(1.2rem, 6vw, 9rem);
+  padding: 0;
+  /* a label beside an exploded view may reach past the edge: don't let it widen the page */
+  overflow-x: clip;
+}
+/* The dark theme's landing page goes from a deep blue at the top to black at the very end.
+   It's the page's own background (on the body), so the field's canvas stays in front of it. */
+[data-theme="dark"] body:has(.page-home) {
+  background-image: linear-gradient(to bottom, #17224a 0%, #121735 22%, #0b0d1c 60%, #000 100%);
+}
+[data-theme="dark"] .page-home ~ .site-foot {
+  background: none;
+}
+
+/* Behind the text and above the page's background. */
+.field {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+html:not(.js) .field {
+  display: none;
+}
+
+/* ── the wordmark ───────────────────────────────────────── */
+.hero {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  min-height: calc(100dvh - 3.2rem);
+  padding: 2rem var(--pad) 5rem;
+}
+.hero > * {
+  margin: 0;
+}
+.motto {
+  color: var(--dim);
+}
+.hero h1 {
+  color: var(--green);
+  font-size: clamp(5.5rem, 16vw, 22rem);
+  line-height: 1;
+  white-space: nowrap;
+  text-shadow: var(--glow);
+}
+/* The field draws the wordmark out of particles: the text stays for readers and search. */
+.field-live .wordmark {
+  color: transparent;
+  text-shadow: none;
+}
+.headline {
+  display: grid;
+  margin-top: 1rem;
+  font-size: clamp(1.3rem, 1.2vw + 0.9rem, 2.4rem);
+  line-height: 1.3;
+}
+.hero .command {
+  margin-top: 2rem;
+}
+
+/* ── act one: text over the field ───────────────────────── */
+/* The scene is taller than the window and its text sticks, so there is scroll to play it by. */
+.js .scene {
+  min-height: 320vh;
+}
+.say {
+  display: grid;
+  align-content: end;
+  gap: 0.9rem;
+  padding: 2rem var(--pad) 5rem;
+}
+.js .say {
+  position: sticky;
+  top: 3.2rem;
+  min-height: calc(100dvh - 3.2rem);
+}
+.say > * {
+  margin: 0;
+  /* a halo of the background, so the text reads over the dots */
+  text-shadow:
+    0 0 0.3rem var(--bg),
+    0 0 0.9rem var(--bg),
+    0 0 1.8rem var(--bg);
+}
+@media (min-width: 800px) {
+  .headline,
+  .say {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .say {
+    grid-template-rows: 1fr auto auto;
+  }
+  .say > * {
+    grid-column: 1;
+  }
+  .say > h2 {
+    grid-row: 2;
+  }
+  .say > p {
+    grid-row: 3;
+  }
+  /* the picture beside the words, as tall as the scene */
+  .say > .say-art {
+    grid-column: 2;
+    grid-row: 1 / -1;
+    align-self: center;
+  }
+}
+
+/* ── the acts ───────────────────────────────────────────── */
+.act {
+  padding: clamp(4rem, 9vw, 11rem) var(--pad) 0;
+}
+.page-home h2 {
+  margin: 0;
+  font-size: clamp(1.6rem, 1.8vw + 1rem, 3.6rem);
+  line-height: 1.2;
+}
+.brief {
+  margin: 0.8rem 0 0;
+  color: var(--dim);
+}
+.act figure {
+  margin: 0;
+}
+
+/* ── act two: the race ──────────────────────────────────── */
+.race {
+  display: grid;
+  gap: 1.5rem clamp(1rem, 3vw, 3rem);
+  margin-top: 2.5rem;
+}
+.lane {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+}
+.lane-read {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  margin: 0;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.lane-read b {
+  font-size: clamp(2rem, 3.2vw, 4.2rem);
+  line-height: 1.1;
+}
+.lane-them b {
+  color: var(--red);
+}
+.lane-us b {
+  color: var(--green);
+}
+/* The controls: run on the left, and on the right how deep the path is, stepping down as
+   it gets deeper. */
+.race-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 2rem 3rem;
+}
+.run {
+  display: grid;
+  justify-items: center;
+  gap: 0.6rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.run-icon {
+  display: grid;
+  place-items: center;
+  width: 4.4rem;
+  height: 4.4rem;
+  border: 2px solid var(--green);
+  border-radius: 50%;
+  color: var(--green);
+  transition:
+    background-color 0.18s,
+    color 0.18s;
+}
+.run-icon .icon {
+  width: 1.8rem;
+  height: 1.8rem;
+  margin-left: 0.2rem;
+}
+.run:hover .run-icon,
+.run:focus-visible .run-icon {
+  background: var(--green);
+  color: var(--bg);
+}
+.picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.4rem;
+  margin: 0;
+}
+.picker span {
+  margin-right: 0.8rem;
+  padding-top: 0.3rem;
+  color: var(--dim);
+}
+.picker button {
+  min-width: 2.4rem;
+  /* each step a little lower than the one before */
+  margin-top: calc(var(--d, 0) * 0.5rem);
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.picker button:hover,
+.picker button[aria-pressed="true"] {
+  border-color: var(--green);
+  color: var(--green);
+}
+.picker button[aria-pressed="true"] {
+  background: var(--panel);
+}
+.race-result {
+  margin: 0;
+  font-size: 0.85rem;
+}
+.lane-read {
+  flex-wrap: wrap;
+}
+.lane-ratio {
+  flex-basis: 100%;
+  min-height: 1.6em;
+  color: var(--green);
+}
+@media (min-width: 900px) {
+  .race {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .race .stack {
+    width: min(52%, 17rem);
+    --gap: 4.4rem;
+  }
+  .race-controls,
+  .race-result {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ── act three: runs a day ──────────────────────────────── */
+.runs {
+  display: grid;
+  gap: 1.5rem clamp(1rem, 3vw, 3rem);
+  margin-top: 2.5rem;
+}
+.runs-dial {
+  display: grid;
+  gap: 0.6rem;
+}
+.runs-dial output {
+  color: var(--green);
+  font-size: clamp(2.2rem, 4vw, 5rem);
+  line-height: 1.1;
+}
+.runs-dial input {
+  width: 100%;
+  accent-color: var(--green);
+  cursor: pointer;
+}
+.pile {
+  display: grid;
+  align-content: start;
+  gap: 0.8rem;
+  min-width: 0;
+}
+.pile b {
+  margin-right: 0.6rem;
+  font-size: clamp(2.2rem, 4vw, 5rem);
+  line-height: 1.1;
+}
+.pile figcaption {
+  color: var(--dim);
+}
+/* One box per run, on a tilted floor. Cloning fills each with the whole repository. soru
+   adds a folder. */
+.pile .scene3d {
+  padding: 1rem 0;
+}
+/* The floor holds a thousand runs: a day's boxes fill it from one corner. */
+.boxes {
+  display: grid;
+  grid-template-columns: repeat(32, 1fr);
+  align-content: start;
+  gap: 2px;
+  width: min(64%, 22rem);
+  padding: 2px;
+  border: 1px dashed var(--line);
+}
+.boxes i {
+  position: relative;
+  aspect-ratio: 1;
+  border: 1px solid color-mix(in srgb, var(--dim) 45%, transparent);
+}
+.pile-them b {
+  color: var(--red);
+}
+.pile-them .boxes i {
+  border-color: var(--red);
+  background: var(--red);
+}
+.pile-us b {
+  color: var(--green);
+}
+.pile-us .boxes i::after {
+  content: "";
+  position: absolute;
+  inset: 30%;
+  background: var(--green);
+}
+@media (min-width: 900px) {
+  .runs {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .runs-dial {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ── act four: the target ───────────────────────────────── */
+.proof {
+  display: grid;
+  gap: 2rem clamp(1rem, 4vw, 5rem);
+  align-items: center;
+  margin: 2rem 0 1.5rem;
+}
+.proof .scene3d {
+  padding-top: 6rem;
+}
+.ways {
+  width: 100%;
+  border-collapse: collapse;
+}
+.ways th,
+.ways td {
+  padding: 0.7rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+  text-align: center;
+  font-weight: 400;
+}
+.ways thead th {
+  color: var(--dim);
+  font-size: 0.8rem;
+  vertical-align: bottom;
+}
+.ways th:first-child {
+  text-align: left;
+}
+.ways td.pixel {
+  white-space: nowrap;
+}
+.ways .yes,
+.ways .no {
+  font-size: 1.3rem;
+  line-height: 1;
+}
+.ways .yes {
+  color: var(--green);
+}
+.ways .no {
+  color: var(--red);
+}
+.ways tbody tr {
+  outline: none;
+}
+.ways tr.is-on {
+  background: var(--select);
+}
+.ways tr[data-method="soru"] th {
+  color: var(--green);
+}
+@media (min-width: 1000px) {
+  .proof {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  }
+}
+@media (max-width: 640px) {
+  .ways {
+    font-size: 0.8rem;
+  }
+  .ways th,
+  .ways td {
+    padding: 0.5rem 0.25rem;
+  }
+}
+
+/* ── the way in ─────────────────────────────────────────── */
+.go {
+  display: grid;
+  gap: clamp(2rem, 4vw, 5rem);
+  align-items: center;
+  padding-bottom: clamp(4rem, 9vw, 11rem);
+}
+@media (min-width: 1000px) {
+  .go {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  }
+}
+/* The window types its commands, then prints what they print. ts/pages.ts sets each line's
+   start (--at) and a command's length (--n) when the window scrolls into view. */
+.reveal {
+  opacity: 0;
+  animation: appear 1ms linear var(--at) forwards;
+}
+.reveal.cmd {
+  display: inline-block;
+  width: 0;
+  overflow: hidden;
+  vertical-align: bottom;
+  white-space: pre;
+  animation:
+    appear 1ms linear var(--at) forwards,
+    type calc(var(--n) * 38ms) steps(var(--n)) var(--at) forwards;
+}
+@keyframes appear {
+  to {
+    opacity: 1;
+  }
+}
+@keyframes type {
+  to {
+    width: calc(var(--n) * 1ch);
+  }
+}
+
+/* ── the logo beside the wordmark ───────────────────────── */
+/* On screens with room for it. It leans towards the pointer and floats, its pixels arrive
+   one by one, and the accent ones take turns to pulse. */
+.hero-art {
+  display: none;
+}
+@media (min-width: 900px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: clamp(2rem, 4vw, 5rem);
+  }
+  .hero > * {
+    grid-column: 1;
+  }
+  .hero .headline {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* the wordmark keeps to its half */
+  .hero h1 {
+    font-size: clamp(5.5rem, 12.5vw, 19rem);
+  }
+  .hero-art {
+    display: block;
+    grid-column: 2;
+    grid-row: 1 / span 4;
+    align-self: center;
+    justify-self: center;
+    width: min(30vw, 26rem);
+    transform: perspective(900px) rotateY(calc(var(--px, 0) * 16deg)) rotateX(calc(var(--py, 0) * -12deg));
+  }
+  .hero-art svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+  }
+  [data-theme="dark"] .hero-art .logo-light,
+  [data-theme="light"] .hero-art .logo-dark {
+    display: none;
+  }
+}
+@media (min-width: 900px) and (prefers-reduced-motion: no-preference) {
+  .hero-art svg {
+    animation: float 6s ease-in-out infinite;
+  }
+  .hero-art rect {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: pixel-in 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.25) calc(0.4s + var(--i) * 24ms) backwards;
+  }
+  .hero-art rect.hot {
+    animation:
+      pixel-in 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.25) calc(0.4s + var(--i) * 24ms) backwards,
+      pulse 2.7s ease-in-out calc(2.2s + var(--j) * 150ms) infinite;
+  }
+  @keyframes float {
+    50% {
+      translate: 0 -0.8rem;
+    }
+  }
+  @keyframes pixel-in {
+    from {
+      scale: 0;
+      opacity: 0;
+    }
+  }
+  @keyframes pulse {
+    12% {
+      scale: 1.35;
+    }
+    30% {
+      scale: 1;
+    }
+  }
+}
+
+/* ── 404 ────────────────────────────────────────────────── */
+.lost {
+  display: grid;
+  gap: 1rem;
+}
+.lost > * {
+  margin: 0;
+}
+.lost-code {
+  color: var(--green);
+  font-size: clamp(6rem, 18vw, 16rem);
+  line-height: 1.15;
+  text-shadow: var(--glow);
+}
+.lost h1 {
+  font-size: clamp(1.4rem, 1.5vw + 1rem, 2.4rem);
+}
+.lost .window {
+  margin-top: 1rem;
+}
+.lost .ctas {
+  margin-top: 1rem;
+}
+
+/* ── smoothness ─────────────────────────────────────────── */
+@media (prefers-reduced-motion: no-preference) {
+  /* a run's box pops in (ts/story.ts gives each its delay) */
+  .boxes i {
+    animation: pop 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards;
+  }
+  @keyframes pop {
+    from {
+      scale: 0;
+    }
+  }
+  .picker button,
+  .ways tr {
+    transition:
+      background-color 0.18s,
+      border-color 0.18s,
+      color 0.18s;
+  }
+}

@@ -3,7 +3,6 @@ title: "MCP server"
 description: "Let an AI agent push, pull and check a folder in one tool call."
 section: automation
 order: 3
-home: true
 ---
 
 ## soru mcp
@@ -40,8 +39,8 @@ Paths in tool calls are relative to the server's working directory.
 
 ## How results look
 
-- A result has a short summary as text and the same JSON as [`--json`](/automation/json/) as structured content.
-- A failure is a tool error (`isError: true`) with the error's stable [code](/reference/errors/), so the agent can tell a conflict from a missing token.
+- A result has a short summary as text and the same JSON as [`--json`](/docs/automation/json/) as structured content.
+- A failure is a tool error (`isError: true`) with the error's stable [code](/docs/reference/errors/), so the agent can tell a conflict from a missing token.
 - Tools never ask questions: a push that would delete more than 10 files needs `yes: true`.
 
 ## Protocol versions
@@ -50,4 +49,4 @@ soru speaks the current protocol (2026-07-28: `server/discover`, the version in 
 
 ## Credentials
 
-The server runs with the environment it was started in: git's credentials for the git engine, token variables or your `gh` / `glab` login for the native engine. See [Engines](/guides/engines/#credentials-on-the-native-engine).
+The server runs with the environment it was started in: git's credentials for the git engine, token variables or your `gh` / `glab` login for the native engine. See [Engines](/docs/guides/engines/#credentials-on-the-native-engine).
