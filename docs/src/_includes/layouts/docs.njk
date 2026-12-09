@@ -1,7 +1,8 @@
 ---
 layout: layouts/base.njk
 ---
-{# The docs frame: the file tree, the page, and "on this page". #}
+{# The docs frame: the file tree, the page, "on this page", and the site's footer under the
+   page (the tree runs down beside it). #}
 {% set toc = content | toc %}
 <div class="shell">
   {% include "partials/sidebar.njk" %}
@@ -9,4 +10,5 @@ layout: layouts/base.njk
     {{ content | safe }}
   </main>
   {% if toc.length %}{% include "partials/toc.njk" %}{% endif %}
+  {% include "partials/footer.njk" %}
 </div>

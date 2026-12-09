@@ -1,22 +1,30 @@
 /* The docs: a file tree on the left, the page, and "on this page" on the right. */
 
+/* The footer is the last row, under the page and "on this page"; the tree runs down beside
+   both, so it stays in reach at the end of a page. */
 .shell {
   display: grid;
   min-height: calc(100dvh - 3.2rem);
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "main";
+  grid-template-rows: 1fr auto;
+  grid-template-areas: "main" "foot";
 }
 @media (min-width: 900px) {
   .shell {
     grid-template-columns: clamp(15rem, 17vw, 30rem) minmax(0, 1fr);
-    grid-template-areas: "side main";
+    grid-template-areas: "side main" "side foot";
   }
 }
 @media (min-width: 1280px) {
   .shell:has(.toc) {
     grid-template-columns: clamp(15rem, 16vw, 30rem) minmax(0, 1fr) clamp(13rem, 14vw, 26rem);
-    grid-template-areas: "side main toc";
+    grid-template-areas: "side main toc" "side foot foot";
   }
+}
+/* Its left edge lines up with the page's text. */
+.shell > .site-foot {
+  grid-area: foot;
+  padding-inline: clamp(1rem, 4vw, 5rem);
 }
 
 /* ── sidebar: a file tree ───────────────────────────────── */
@@ -104,12 +112,6 @@
 [data-theme="light"] .tree .glyph {
   color: var(--dim);
 }
-.side-foot {
-  margin-top: auto;
-  padding-top: 1.5rem;
-  font-size: 0.8rem;
-}
-
 /* ── content ────────────────────────────────────────────── */
 .main {
   grid-area: main;
