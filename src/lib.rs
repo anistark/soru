@@ -20,6 +20,11 @@
 //!
 //! [`Quiet`] never asks, so a replace-mode push that would delete more than 10 files needs
 //! `yes: true`.
+//!
+//! **Not covered by soru's stability promise.** The command's flags, `--json` output, error
+//! and exit codes, MCP tools and `.soru/` files are frozen from 0.9 on (see
+//! <https://anistark.github.io/soru/docs/reference/stability/>). This library isn't: it can
+//! change in any minor release, so pin an exact version (`soru = "=0.9.0"`).
 
 mod case;
 pub mod doctor;

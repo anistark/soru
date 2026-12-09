@@ -338,14 +338,25 @@ fn bad_arguments(e: clap::Error) -> ExitCode {
     if !informational && std::env::args().any(|a| a == "--json") {
         let message = e.kind().to_string();
         let detail = e.to_string();
+        // Like every other `--json` object, it says which command it's about: the first
+        // argument that names one, or null.
+        let names: Vec<String> = Cli::command()
+            .get_subcommands()
+            .map(|c| c.get_name().to_string())
+            .collect();
+        let command = std::env::args().skip(1).find(|a| names.contains(a));
         let json = serde_json::json!({
             "ok": false,
+            "command": command,
             "error": {
                 "code": Code::Usage.as_str(),
                 "exit": Exit::Usage as u8,
                 "message": message,
                 "details": detail.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>(),
-                "hint": "run soru --help",
+                "hint": match &command {
+                    Some(command) => format!("run soru {command} --help"),
+                    None => "run soru --help".to_string(),
+                },
             },
         });
         println!("{json}");

@@ -4,6 +4,15 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+- A [stability](https://anistark.github.io/soru/docs/reference/stability/) page: what's frozen from 0.9 on (commands, flags, environment variables, exit and error codes, `--json` fields, MCP tools, the Action's inputs and outputs, the files in `.soru/`), what isn't (text for people, the Rust library), and upgrading from 0.x: tracked folders need nothing.
+
+### Changed
+- A usage error under `--json` has `command` like every other object (the command named in the arguments, or `null`), and its hint names that command's help (`run soru push --help`).
+
+### Fixed
+- The GitHub Action's `yes` input is quoted, so YAML parsers that read a bare `yes` as `true` see the input's name.
+
 ## [0.8.0] - 2026-12-09
 
 0.7.0 wasn't published: its hardening work ships here, together with 0.8's.

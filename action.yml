@@ -19,7 +19,8 @@ inputs:
     description: "replace (the path becomes the folder), overlay (add and update only) or add (create, never overwrite)."
     required: false
     default: replace
-  yes:
+  # Quoted: YAML 1.1 parsers read a bare yes as the boolean true, not as this name.
+  'yes':
     description: 'Allow a replace to delete more than 10 files upstream (without it, such a push fails with delete-refused).'
     required: false
     default: "false"

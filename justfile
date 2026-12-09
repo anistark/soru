@@ -20,7 +20,7 @@ test *args:
 
 # Run the end-to-end tests on the native engine (pass a filter to run some)
 test-native *args:
-    SORU_ENGINE=native cargo test --test cli --test sync --test review --test fidelity --test json --test mcp --test security --test failures --test hosts --test props --test doctor {{args}}
+    SORU_ENGINE=native cargo test --test cli --test sync --test review --test fidelity --test json --test mcp --test security --test failures --test hosts --test props --test doctor --test contract {{args}}
 
 # Serve the docs site with live reload on http://localhost:8080 (needs pnpm)
 docs:

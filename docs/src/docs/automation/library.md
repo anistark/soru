@@ -7,11 +7,13 @@ order: 4
 
 ## The soru crate
 
-The `soru` command is a thin layer over a library. Add it to a Rust project:
+The `soru` command is a thin layer over a library. Add it to a Rust project, pinned to an exact version:
 
 ```console
-$ cargo add soru
+$ cargo add soru@={{ site.version }}
 ```
+
+The library isn't part of the [stability promise](/docs/reference/stability/). The command, its `--json` output and its codes are frozen from 0.9 on, but the library can change in any minor release, which is why the version above is pinned.
 
 ```rust
 use soru::{PushOptions, Quiet};

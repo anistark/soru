@@ -3,6 +3,7 @@
 
 #![allow(dead_code)]
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
 
@@ -83,4 +84,52 @@ pub fn soru_in(dir: &Path, args: &[&str]) -> Run {
 
 pub fn p(path: &Path) -> &str {
     path.to_str().unwrap()
+}
+
+// Reading `--help`: the flags, arguments and words a command shows (`tests/docs.rs`,
+// `tests/contract.rs`).
+
+/// Whitespace collapsed, so clap's line wrapping doesn't matter.
+pub fn flat(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The long flags `--help` lists (`--dry-run` from `      --dry-run` or `  -y, --yes`).
+pub fn flags(help: &str) -> BTreeSet<String> {
+    help.lines()
+        .filter(|line| line.len() - line.trim_start().len() <= 6)
+        .filter_map(|line| {
+            let line = line.trim_start();
+            let long = match line.split_once(", ") {
+                Some((short, rest)) if short.len() == 2 && short.starts_with('-') => rest,
+                _ => line,
+            };
+            long.starts_with("--")
+                .then(|| long.split(' ').next().unwrap_or_default().to_string())
+        })
+        .collect()
+}
+
+/// The arguments `--help` lists (`DIR` from `  [DIR]`, `SHELL` from `  <SHELL>`).
+pub fn arguments(help: &str) -> Vec<String> {
+    help.lines()
+        .filter_map(|line| {
+            let optional = line.strip_prefix("  [").and_then(|l| l.strip_suffix(']'));
+            let required = line.strip_prefix("  <").and_then(|l| l.strip_suffix('>'));
+            optional.or(required)
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// The short flag of each long one `--help` lists (`-m` for `--message`).
+pub fn shorts(help: &str) -> std::collections::BTreeMap<String, String> {
+    help.lines()
+        .filter_map(|line| {
+            let (short, rest) = line.trim_start().split_once(", ")?;
+            let long = rest.split(' ').next()?;
+            (short.len() == 2 && short.starts_with('-') && long.starts_with("--"))
+                .then(|| (long.to_string(), short.to_string()))
+        })
+        .collect()
 }

@@ -148,6 +148,15 @@ Summaries go to stdout (with a web link for GitHub, GitLab and Codeberg). Progre
 - `SORU_NO_UPDATE_CHECK`: anything but empty or `0` stops `--version` checking crates.io.
 - `SORU_TOKEN` and the host token variables above: HTTPS credentials for the native engine.
 
+### The frozen surface (v0.9)
+
+From 0.9.0, what scripts and agents use is frozen until a 2.0: the commands, their arguments (in order) and flags with their short forms, the values of `--engine`, `--mode` and the other choices, the target syntax, the environment variables (not `SORU_SCRATCH_DIR`), exit and error codes, the `--json` fields and their types (enum values included: push statuses, change kinds, pull request states, check names and statuses), the MCP tools and their arguments (no optional one may become required), the Action's inputs and outputs, and `.soru/` format version 1. Adding is fine; renaming, removing or changing a type or meaning isn't.
+
+- `tests/contract.rs` lists all of it. When you add a flag, field, code, check, tool or input on purpose, add it to the list there too.
+- Not frozen: text for people (summaries, progress, warnings, messages, hints, `--help` layout), the Rust library (owner's choice: usable, pinned by users, free to change in a minor release), the scratch repository and what's downloaded.
+- `state.toml` can only grow optional fields under version 1. A change older releases can't read means version 2, and an older soru then stops with `state`. `every_0x_state_file_still_reads` keeps the 0.2.0 and 0.3.0 formats working.
+- `docs/src/docs/reference/stability.md` says this for users. Keep the two in step.
+
 ## Where things are
 
 ```
@@ -189,6 +198,7 @@ tests/hosts.rs           one round trip over a local path, smart HTTP, git daemo
 tests/props.rs           property test: a push changes the path and nothing else (real pushes)
 tests/doctor.rs          soru doctor: a healthy setup, each failure, a fake gh for branch rules, nothing moves
 tests/hints.rs           reads src/: every Failure is built with a hint
+tests/contract.rs        the frozen surface: commands, flags, JSON fields, codes, MCP tools, Action inputs, 0.x state files
 tests/fidelity.rs        v0.5: submodules, file/folder swaps, symlinks, case collisions, SHA-256, .gitattributes, LFS; compared with real git and git-lfs commits
 tests/common/mod.rs      test helpers (hermetic git, bare remotes, mirrors); also the unit tests' `testutil`
 tests/common/bin.rs      running the soru binary (integration tests only)
@@ -214,7 +224,7 @@ Every git call goes through the `Engine` trait, so `push.rs`, `pull.rs` and `sta
 ```sh
 just check                    # what CI runs: fmt --check, clippy -D warnings, tests, then the end-to-end tests on native
 just test conflict            # tests whose name matches a filter
-just test-native conflict     # the end-to-end tests (cli, sync, review, fidelity, json, mcp, security, failures, hosts, props, doctor) with SORU_ENGINE=native
+just test-native conflict     # the end-to-end tests (cli, sync, review, fidelity, json, mcp, security, failures, hosts, props, doctor, contract) with SORU_ENGINE=native
 just format                   # format the code
 just soru push --dry-run ./some-dir owner/repo@main:some/path   # soru from source, args passed as is
 just publish --dry-run        # checks, then cargo publish, then just gh-tag; releases happen only this way, by the owner

@@ -250,7 +250,7 @@ Tools never ask questions (a push that would delete more than 10 files needs `ye
 
 ### Library
 
-The command is a thin layer over the `soru` crate: `soru::push`, `soru::pull` and `soru::status` take options and return reports, or a `Failure` with the same codes.
+The command is a thin layer over the `soru` crate: `soru::push`, `soru::pull`, `soru::status` and `soru::doctor` take options and return reports, or a `Failure` with the same codes. The library isn't covered by the [stability promise](#stability) and can change in any minor release, so pin an exact version.
 
 ```rust
 let mut options = soru::PushOptions::new("./site");
@@ -288,6 +288,10 @@ soru never overwrites a change it hasn't seen. For a tracked folder that's decid
 | 4 | The host refused (auth, permissions, protected branch, server hook) |
 
 `--json`, MCP and the library also give a finer, stable [error code](#error-codes). Every error ends with a `hint:` line that says what to do next.
+
+## Stability
+
+From 0.9.0 on, the commands, their arguments and flags, the target syntax, the environment variables, the exit and error codes, the `--json` fields, the MCP tools, the Action's inputs and outputs, and the files in `.soru/` are frozen: later 0.9 and 1.x releases only add to them. The text soru prints for people and the Rust library aren't covered. Folders tracked by any 0.x release keep working with nothing to do. The [stability page](https://anistark.github.io/soru/docs/reference/stability/) has the full list, and `tests/contract.rs` holds soru to it.
 
 ## How it works
 

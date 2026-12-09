@@ -12,7 +12,7 @@ use serde_json::Value;
 #[path = "common/bin.rs"]
 mod bin;
 
-use bin::soru;
+use bin::{arguments, flags, flat, soru};
 
 fn text(value: &Value) -> &str {
     value.as_str().expect("a string")
@@ -20,39 +20,6 @@ fn text(value: &Value) -> &str {
 
 fn list(value: &Value) -> &[Value] {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
-}
-
-/// Whitespace collapsed, so clap's line wrapping doesn't matter.
-fn flat(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// The long flags `--help` lists (`--dry-run` from `      --dry-run` or `  -y, --yes`).
-fn flags(help: &str) -> BTreeSet<String> {
-    help.lines()
-        .filter(|line| line.len() - line.trim_start().len() <= 6)
-        .filter_map(|line| {
-            let line = line.trim_start();
-            let long = match line.split_once(", ") {
-                Some((short, rest)) if short.len() == 2 && short.starts_with('-') => rest,
-                _ => line,
-            };
-            long.starts_with("--")
-                .then(|| long.split(' ').next().unwrap_or_default().to_string())
-        })
-        .collect()
-}
-
-/// The arguments `--help` lists (`DIR` from `  [DIR]`, `SHELL` from `  <SHELL>`).
-fn arguments(help: &str) -> Vec<String> {
-    help.lines()
-        .filter_map(|line| {
-            let optional = line.strip_prefix("  [").and_then(|l| l.strip_suffix(']'));
-            let required = line.strip_prefix("  <").and_then(|l| l.strip_suffix('>'));
-            optional.or(required)
-        })
-        .map(str::to_string)
-        .collect()
 }
 
 #[test]
