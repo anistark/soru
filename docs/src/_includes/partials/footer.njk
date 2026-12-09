@@ -1,8 +1,12 @@
-<footer class="site-foot">
+{# The landing page and the 404 get the full footer. Docs pages set `thinFooter`: one row,
+   the brand on the left and the socials on the right, since the tree already links
+   everything. #}
+<footer class="site-foot{% if thinFooter %} site-foot-thin{% endif %}">
   <div class="foot-brand">
     <a class="foot-mark pixel" href="/">soru</a>
     <p class="dim">Move so fast you vanish here and appear there.</p>
   </div>
+  {% if not thinFooter %}
   <nav aria-label="footer">
     <ul>
       <li><a href="/docs/">Docs</a></li>
@@ -15,6 +19,7 @@
       <li><a href="{{ site.repo }}/blob/main/LICENSE" target="_blank" rel="noopener">MIT license</a></li>
     </ul>
   </nav>
+  {% endif %}
   <p class="socials">
     {% for social in site.socials %}<a class="icon-btn" href="{{ social.url }}" target="_blank" rel="noopener me" aria-label="{{ social.label }}" title="{{ social.label }}">{% icon social.icon %}</a>{% endfor %}
   </p>

@@ -21,10 +21,39 @@
     grid-template-areas: "side main toc" "side foot foot";
   }
 }
-/* Its left edge lines up with the page's text. */
+/* One thin row: the brand on the left, the fonts' credit and the socials on the right. Its
+   left edge lines up with the page's text. */
 .shell > .site-foot {
   grid-area: foot;
   padding-inline: clamp(1rem, 4vw, 5rem);
+}
+.site-foot-thin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.8rem 1.6rem;
+  padding-block: 1rem;
+}
+.site-foot-thin .foot-brand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.9rem;
+  margin-right: auto;
+}
+.site-foot-thin .foot-mark {
+  margin: 0;
+  font-size: 1.35rem;
+}
+.site-foot-thin .foot-brand .dim {
+  font-size: 0.82rem;
+}
+/* The credit sits just before the icons. */
+.site-foot-thin .foot-credits {
+  order: 1;
+}
+.site-foot-thin .socials {
+  order: 2;
 }
 
 /* ── sidebar: a file tree ───────────────────────────────── */
