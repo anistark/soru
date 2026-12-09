@@ -45,7 +45,7 @@ $ soru push --mode overlay ./results https://gitlab.com/team/data@main:runs/2026
 | `--co-author "Name <email>"` | Add a `Co-authored-by:` trailer (repeatable) |
 | `-o, --push-option <opt>` | Pass a push option to the server, like `git push -o` |
 
-Global options work with every command: `--engine git|native` and `--json`.
+Global options work with `push`, `pull`, `status` and `doctor`: `--engine git|native` and `--json`.
 
 ## What a push prints
 

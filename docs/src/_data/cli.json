@@ -42,7 +42,7 @@
       "name": "soru",
       "root": true,
       "about": "Push a folder into any Git repo at an exact path, without cloning it",
-      "detail": "soru has four commands. `push` puts a folder at a path in a repository. `pull` downloads one folder, or updates a folder you pushed before. `status` compares the two sides without changing anything. `mcp` serves all three to AI agents.\n\nRun bare, `soru` prints this help and exits 2, because a command is missing. On a terminal the help opens with the pixel wordmark. Piped, it's plain text.",
+      "detail": "`push` puts a folder at a path in a repository. `pull` downloads one folder, or updates a folder you pushed before. `status` compares the two sides without changing anything. `doctor` checks that a push can work, and says what's in the way when it can't. `mcp` serves push, pull and status to AI agents. `completions` and `man` print what your shell and `man` need to know soru.\n\nRun bare, `soru` prints this help and exits 2, because a command is missing. On a terminal the help opens with the pixel wordmark. Piped, it's plain text.",
       "see": {
         "url": "/docs/start/quickstart/",
         "title": "Quickstart"
@@ -471,6 +471,98 @@
       ]
     },
     {
+      "name": "doctor",
+      "about": "Check what a push needs: git, who commits, the remote, push access and branch rules",
+      "detail": "Looks at everything a push depends on and prints one line per check: `ok`, `warn`, `fail` or `note`, with what to do about anything that's off. It asks the host whether your login may push without pushing anything, so it's safe to run anywhere.\n\nWith a target (or in a folder that was pushed or pulled before) it checks the remote too. Without one it checks this machine: soru's version, git, the engine and who commits.\n\nIt exits 0 unless a check failed, and 1 when one did.",
+      "see": {
+        "url": "/docs/guides/doctor/",
+        "title": "When something is off: soru doctor"
+      },
+      "args": [
+        {
+          "name": "TARGET",
+          "sample": "anistark/site@main:docs",
+          "on": true,
+          "about": "What to check the remote of: a target <remote>[@<branch>]:<path>, or a tracked folder [default: the current folder, when it's tracked]",
+          "detail": "A target is checked as given: nothing has to exist on your side yet, so this is a good first command against a new repository. A folder that was pushed or pulled before is checked with its saved target, and its `.soru/` record is looked at as well.\n\nLeave it out in a tracked folder. Anywhere else, leaving it out checks only this machine.",
+          "see": {
+            "url": "/docs/reference/targets/",
+            "title": "Target syntax"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "when": [
+            "--json"
+          ],
+          "exit": 0,
+          "lines": [
+            "soru: asking https://github.com/anistark/site.git",
+            "{\"branch\":\"main\",\"checks\":[{\"details\":[],\"found\":\"{version}, the newest release\",\"hint\":null,\"name\":\"soru\",\"status\":\"ok\"},{\"details\":[],\"found\":\"2.47.1\",\"hint\":null,\"name\":\"git\",\"status\":\"ok\"},{\"details\":[],\"found\":\"git (the default)\",\"hint\":null,\"name\":\"engine\",\"status\":\"ok\"},{\"details\":[],\"found\":\"commits as Ani <ani@example.com>\",\"hint\":null,\"name\":\"identity\",\"status\":\"ok\"},{\"details\":[],\"found\":\"the remote answers, and its default branch is main\",\"hint\":null,\"name\":\"remote\",\"status\":\"ok\"},{\"details\":[],\"found\":\"main is at 9241cbf79190\",\"hint\":null,\"name\":\"branch\",\"status\":\"ok\"},{\"details\":[],\"found\":\"the host sends folder listings without file contents\",\"hint\":null,\"name\":\"filters\",\"status\":\"ok\"},{\"details\":[],\"found\":\"docs is a folder on main\",\"hint\":null,\"name\":\"path\",\"status\":\"ok\"},{\"details\":[],\"found\":\"the host lets this login push\",\"hint\":null,\"name\":\"push-access\",\"status\":\"ok\"},{\"details\":[],\"found\":\"no rule found against pushing to main\",\"hint\":null,\"name\":\"protection\",\"status\":\"ok\"},{\"details\":[],\"found\":\"gh is ready, so --pr works here\",\"hint\":null,\"name\":\"pull-requests\",\"status\":\"ok\"}],\"command\":\"doctor\",\"dir\":null,\"engine\":\"git\",\"ok\":true,\"path\":\"docs\",\"remote\":\"https://github.com/anistark/site.git\",\"version\":\"{version}\"}"
+          ]
+        },
+        {
+          "when": [
+            "--engine=native"
+          ],
+          "exit": 0,
+          "lines": [
+            "soru: asking https://github.com/anistark/site.git",
+            "soru: checked https://github.com/anistark/site.git@main:docs",
+            "  ok    soru           {version}, the newest release",
+            "  ok    git            2.47.1",
+            "  ok    engine         native (as asked)",
+            "  ok    identity       commits as Ani <ani@example.com>",
+            "  ok    credentials    a token from gh's login",
+            "  ok    remote         the remote answers, and its default branch is main",
+            "  ok    branch         main is at 9241cbf79190",
+            "  ok    filters        the host sends folder listings without file contents",
+            "  ok    path           docs is a folder on main",
+            "  ok    push access    the host lets this login push",
+            "  ok    protection     no rule found against pushing to main",
+            "  ok    pull requests  gh is ready, so --pr works here",
+            "  nothing stands in the way of a push"
+          ]
+        },
+        {
+          "when": [
+            "TARGET"
+          ],
+          "exit": 0,
+          "lines": [
+            "soru: asking https://github.com/anistark/site.git",
+            "soru: checked https://github.com/anistark/site.git@main:docs",
+            "  ok    soru           {version}, the newest release",
+            "  ok    git            2.47.1",
+            "  ok    engine         git (the default)",
+            "  ok    identity       commits as Ani <ani@example.com>",
+            "  ok    remote         the remote answers, and its default branch is main",
+            "  ok    branch         main is at 9241cbf79190",
+            "  ok    filters        the host sends folder listings without file contents",
+            "  ok    path           docs is a folder on main",
+            "  ok    push access    the host lets this login push",
+            "  ok    protection     no rule found against pushing to main",
+            "  ok    pull requests  gh is ready, so --pr works here",
+            "  nothing stands in the way of a push"
+          ]
+        },
+        {
+          "when": [],
+          "exit": 0,
+          "lines": [
+            "soru: checked this machine (no target to check a remote)",
+            "  ok    soru      {version}, the newest release",
+            "  ok    git       2.47.1",
+            "  ok    engine    git (the default)",
+            "  ok    identity  commits as Ani <ani@example.com>",
+            "  nothing wrong on this machine",
+            "  to check a remote too: soru doctor <remote>[@<branch>]:<path>"
+          ]
+        }
+      ]
+    },
+    {
       "name": "mcp",
       "about": "Serve the push, pull and status tools over MCP (stdio), for AI agents",
       "detail": "Starts a Model Context Protocol server on stdin and stdout with three tools: `soru_push`, `soru_pull` and `soru_status`. An agent gets the same reports and error codes as `--json`, and the tools never ask questions.\n\nAdd it to an agent with `claude mcp add soru -- soru mcp`, or the same command in any client that runs stdio servers.",
@@ -487,6 +579,204 @@
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"demo\",\"version\":\"1\"}}}",
             "# and soru answers on stdout:",
             "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"capabilities\":{\"tools\":{}},\"instructions\":\"soru pushes a local folder into a Git repository at an exact path without cloning it, and pulls one folder back. Targets look like <remote>[@<branch>]:<path>, e.g. owner/repo@main:docs (owner/repo means GitHub). A folder that was pushed or pulled before remembers its target. Results and errors are JSON with a stable error.code.\",\"protocolVersion\":\"2025-11-25\",\"serverInfo\":{\"name\":\"soru\",\"version\":\"{version}\"}}}"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "completions",
+      "about": "Print a completion script for your shell",
+      "detail": "Prints a script that teaches your shell soru's commands, options and their values, so Tab completes them. Save it where your shell looks for completions, or load it from your shell's startup file.\n\nThe script comes from the same definition as `--help`, so it always matches the soru that printed it. Print it again after an update.",
+      "see": {
+        "url": "/docs/start/install/#shell-completions",
+        "title": "Shell completions"
+      },
+      "args": [
+        {
+          "name": "SHELL",
+          "required": true,
+          "sample": "zsh",
+          "on": true,
+          "choices": [
+            {
+              "value": "bash",
+              "about": ""
+            },
+            {
+              "value": "elvish",
+              "about": ""
+            },
+            {
+              "value": "fish",
+              "about": ""
+            },
+            {
+              "value": "powershell",
+              "about": ""
+            },
+            {
+              "value": "zsh",
+              "about": ""
+            }
+          ],
+          "about": "The shell to write completions for",
+          "detail": "One of the five. For zsh, save the script as `_soru` in a folder on your `fpath`. For bash, source it from `~/.bashrc`. For fish, save it as `~/.config/fish/completions/soru.fish`."
+        }
+      ],
+      "outputs": [
+        {
+          "when": [
+            "SHELL=fish"
+          ],
+          "exit": 0,
+          "lines": [
+            "# Print an optspec for argparse to handle cmd's options that are independent of any subcommand.",
+            "function __fish_soru_global_optspecs",
+            "    string join \\n engine= json h/help V/version",
+            "end",
+            "",
+            "# ... and the rest of the script"
+          ]
+        },
+        {
+          "when": [
+            "SHELL=bash"
+          ],
+          "exit": 0,
+          "lines": [
+            "_soru() {",
+            "    local i cur prev opts cmd",
+            "    COMPREPLY=()",
+            "    if [[ \"${BASH_VERSINFO[0]}\" -ge 4 ]]; then",
+            "        cur=\"$2\"",
+            "    else",
+            "        cur=\"${COMP_WORDS[COMP_CWORD]}\"",
+            "    fi",
+            "",
+            "# ... and the rest of the script"
+          ]
+        },
+        {
+          "when": [],
+          "exit": 0,
+          "lines": [
+            "#compdef soru",
+            "",
+            "autoload -U is-at-least",
+            "",
+            "_soru() {",
+            "    typeset -A opt_args",
+            "    typeset -a _arguments_options",
+            "    local ret=1",
+            "",
+            "# ... and the rest of the script"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "man",
+      "about": "Print the man page, or write every page into a folder",
+      "detail": "Prints a manual page in the format `man` reads. There's one for soru itself and one for each command (`soru-push`, `soru-pull`, and so on), made from the same definition as `--help`.\n\nRead one straight away with `soru man push | man -l -` on Linux. To keep them, write them all into a folder on your `MANPATH` with `--dir`.",
+      "see": {
+        "url": "/docs/start/install/#man-pages",
+        "title": "Man pages"
+      },
+      "args": [
+        {
+          "name": "COMMAND",
+          "sample": "push",
+          "choices": [
+            {
+              "value": "push",
+              "about": ""
+            },
+            {
+              "value": "pull",
+              "about": ""
+            },
+            {
+              "value": "status",
+              "about": ""
+            },
+            {
+              "value": "doctor",
+              "about": ""
+            },
+            {
+              "value": "mcp",
+              "about": ""
+            },
+            {
+              "value": "completions",
+              "about": ""
+            },
+            {
+              "value": "man",
+              "about": ""
+            }
+          ],
+          "about": "The command whose page to print [default: soru itself]",
+          "detail": "Without it you get `soru(1)`, the overview with the global options and the list of commands. With it, that command's own page with every option."
+        }
+      ],
+      "options": [
+        {
+          "long": "--dir",
+          "value": "DIR",
+          "sample": "~/.local/share/man/man1",
+          "about": "Write every page (soru.1, soru-push.1, ...) into this folder instead of printing one",
+          "detail": "Creates the folder if it's missing and writes one file per command into it. Nothing is printed. Packagers use this to ship the pages.\n\nIt can't be combined with a command name."
+        }
+      ],
+      "outputs": [
+        {
+          "when": [
+            "--dir"
+          ],
+          "exit": 0,
+          "lines": [
+            "# nothing is printed: the folder now holds soru.1, soru-push.1, soru-pull.1,",
+            "# soru-status.1, soru-doctor.1, soru-mcp.1, soru-completions.1 and soru-man.1"
+          ]
+        },
+        {
+          "when": [
+            "COMMAND=push"
+          ],
+          "exit": 0,
+          "lines": [
+            ".ie \\n(.g .ds Aq \\(aq",
+            ".el .ds Aq '",
+            ".TH soru-push 1  \"soru {version}\" soru",
+            ".SH NAME",
+            "soru\\-push \\- Push a local folder to <remote>[@<branch>]:<path>",
+            ".SH SYNOPSIS",
+            "",
+            "# ... and the rest of the page"
+          ]
+        },
+        {
+          "when": [
+            "COMMAND"
+          ],
+          "exit": 0,
+          "lines": [
+            "# the page of the command you picked, in the same format as soru's own:"
+          ]
+        },
+        {
+          "when": [],
+          "exit": 0,
+          "lines": [
+            ".ie \\n(.g .ds Aq \\(aq",
+            ".el .ds Aq '",
+            ".TH soru 1  \"soru {version}\" soru",
+            ".SH NAME",
+            "soru \\- Push a folder into any Git repo at an exact path, without cloning it",
+            ".SH SYNOPSIS",
+            "",
+            "# ... and the rest of the page"
           ]
         }
       ]

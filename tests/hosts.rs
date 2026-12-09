@@ -30,6 +30,22 @@ fn round_trip(remote: &str, bare: &BareRemote, env: &[(&str, &str)]) {
     let dir = p(local.path());
     let run = |args: &[&str]| soru_with(args, env, &[]);
 
+    // The doctor's look at the receiving side works over this transport, and moves nothing.
+    let tip = mirror.tip("main");
+    let doctor = run(&["doctor", &target]);
+    doctor.ok();
+    assert!(
+        doctor.stdout.contains("ok    push access"),
+        "{remote}: {}",
+        doctor.stdout
+    );
+    assert!(
+        !doctor.stderr.contains("fatal"),
+        "{remote}: {}",
+        doctor.stderr
+    );
+    assert_eq!(mirror.tip("main"), tip);
+
     // A first push makes the path, and leaves the rest alone.
     write(&local.join("index.md"), "one\n");
     write(&local.join("guide/start.md"), "start\n");

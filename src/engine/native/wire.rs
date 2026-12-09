@@ -41,6 +41,7 @@ fn connect_to(remote: &str, version: Protocol) -> Result<Box<dyn Transport + Sen
     connect::connect(remote, options).map_err(|e| {
         Failure::coded(Code::Network, format!("couldn't connect to {remote}"))
             .with_details(chain(&e))
+            .with_hint("check the remote's address and your network connection")
     })
 }
 
@@ -63,9 +64,9 @@ fn remote_failure(remote: &str, what: &str, e: &dyn std::error::Error) -> Failur
              the host's token variable), log in with gh or glab, or use an SSH remote",
             )
     } else {
-        Failure::coded(Code::Network, format!("couldn't {what} from {remote}"))
+        Failure::coded(Code::Network, format!("couldn't reach {remote} to {what}"))
             .with_details(lines)
-            .with_hint("check the remote URL and your network connection")
+            .with_hint("check the remote's address and your network connection")
     }
 }
 
@@ -198,10 +199,10 @@ impl Upload {
         let response =
             Response::from_line_reader(version, &mut reader, true, false).map_err(|e| fail(&e))?;
         if !response.has_pack() {
-            return Err(Failure::error(format!(
-                "{} sent no objects for a fetch",
-                self.remote
-            )));
+            return Err(
+                Failure::error(format!("{} sent no objects for a fetch", self.remote))
+                    .with_hint(super::TRY_GIT),
+            );
         }
         let errors = Rc::new(RefCell::new(String::new()));
         let sink = Rc::clone(&errors);
@@ -253,10 +254,9 @@ pub struct PushRequest<'a> {
     pub options: &'a [String],
 }
 
-/// Push over receive-pack. The update is a compare-and-swap against `expected`, so a branch
-/// that moved is never overwritten.
-pub fn push(remote: &str, req: &PushRequest<'_>) -> Result<PushReport> {
-    let fail = |e: &dyn std::error::Error| remote_failure(remote, "push", e);
+/// Connect to receive-pack (the host's receiving side) and read what it advertises. A login
+/// that can't push is turned away here, before anything is sent.
+fn receive(remote: &str) -> Result<(Box<dyn Transport + Send>, Handshake)> {
     let mut transport = connect_to(remote, Protocol::V1)?;
     let mut auth = Auth::new(remote);
     let handshake = gix::protocol::handshake(
@@ -266,10 +266,36 @@ pub fn push(remote: &str, req: &PushRequest<'_>) -> Result<PushReport> {
         Vec::new(),
         &mut gix::progress::Discard,
     )
-    .map_err(|e| fail(&e))?;
+    .map_err(|e| remote_failure(remote, "push", &e))?;
     if is_sha256(&handshake.capabilities) {
         return Err(crate::engine::sha256_unsupported(remote));
     }
+    Ok((transport, handshake))
+}
+
+/// Whether the host lets this login push, without pushing: connect to receive-pack, then
+/// leave.
+pub fn can_push(remote: &str) -> Result<()> {
+    let (mut transport, _) = receive(remote)?;
+    // Over HTTP that request stood alone. A connection (SSH, a local process) is now waiting
+    // for commands: a flush says there are none, so it ends quietly instead of reporting
+    // that we hung up.
+    if transport.connection_persists_across_multiple_requests()
+        && let Ok(request) = transport.request(WriteMode::Binary, MessageKind::Flush, false)
+    {
+        let (mut writer, mut reader) = request.into_parts();
+        let _ = writer.write_all(b"0000").and_then(|()| writer.flush());
+        drop(writer);
+        let _ = reader.read_to_end(&mut Vec::new());
+    }
+    Ok(())
+}
+
+/// Push over receive-pack. The update is a compare-and-swap against `expected`, so a branch
+/// that moved is never overwritten.
+pub fn push(remote: &str, req: &PushRequest<'_>) -> Result<PushReport> {
+    let fail = |e: &dyn std::error::Error| remote_failure(remote, "push", e);
+    let (mut transport, handshake) = receive(remote)?;
     let advertised = handshake
         .refs
         .as_deref()
@@ -294,9 +320,10 @@ pub fn push(remote: &str, req: &PushRequest<'_>) -> Result<PushReport> {
     }
     let sideband = caps.contains("side-band-64k");
     if !req.options.is_empty() && !caps.contains("push-options") {
-        return Err(Failure::usage(format!(
-            "{remote} doesn't accept push options (-o)"
-        )));
+        return Err(
+            Failure::usage(format!("{remote} doesn't accept push options (-o)"))
+                .with_hint("leave out -o for this host"),
+        );
     }
 
     let zero = ObjectId::null(gix::hash::Kind::Sha1);
@@ -364,7 +391,8 @@ fn classify(status: &[String], refname: &str, remote_lines: Vec<String>) -> Resu
             && problem != "ok"
         {
             return Err(Failure::error("the host couldn't unpack what soru sent")
-                .with_details(std::iter::once(problem.to_string()).chain(remote_lines)));
+                .with_details(std::iter::once(problem.to_string()).chain(remote_lines))
+                .with_hint(format!("nothing was pushed; {}", super::TRY_GIT)));
         }
     }
     for line in status {
@@ -393,7 +421,11 @@ fn classify(status: &[String], refname: &str, remote_lines: Vec<String>) -> Resu
     }
     Err(
         Failure::error("the host didn't say whether the push worked")
-            .with_details(status.iter().cloned().chain(remote_lines)),
+            .with_details(status.iter().cloned().chain(remote_lines))
+            .with_hint(
+                "look at the branch on the host before pushing again; in a tracked folder, \
+                 `soru status` shows whether it landed",
+            ),
     )
 }
 
@@ -451,14 +483,14 @@ pub fn write_pack(objects: &[(Kind, Vec<u8>)]) -> Result<Vec<u8>> {
         let mut z = gix::zlib::stream::deflate::Write::new(Vec::new(), Default::default());
         z.write_all(data)
             .and_then(|()| z.flush())
-            .map_err(|e| Failure::error(format!("couldn't compress an object: {e}")))?;
+            .map_err(|e| Failure::bug(format!("couldn't compress an object: {e}")))?;
         out.extend_from_slice(&z.into_inner());
     }
     let mut hasher = gix::hash::hasher(gix::hash::Kind::Sha1);
     hasher.update(&out);
     let trailer = hasher
         .try_finalize()
-        .map_err(|e| Failure::error(format!("couldn't hash the pack: {e}")))?;
+        .map_err(|e| Failure::bug(format!("couldn't hash the pack: {e}")))?;
     out.extend_from_slice(trailer.as_slice());
     Ok(out)
 }

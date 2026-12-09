@@ -7,7 +7,7 @@ order: 1
 
 ## --json
 
-`--json` works with every command. soru prints one JSON object on stdout, for success and failure alike, and never asks a question. Progress stays on stderr.
+`--json` works with `push`, `pull`, `status` and `doctor`. soru prints one JSON object on stdout, for success and failure alike, and never asks a question. Progress stays on stderr.
 
 ```console
 $ soru --json push ./site anistark/soru@main:docs
@@ -32,6 +32,10 @@ $ soru --json push ./site anistark/soru@main:docs
 ## Pull and status
 
 `soru --json pull` gives `dir`, `tip`, `fresh`, `changes`, `merged`, `conflicts`, `unmerged` (`[{"path", "how"}]`), `kept`, `restored`, `skipped` and `to_push`. `soru --json status` gives `tip`, `base`, `to_push`, `to_pull`, `conflicts` and `unresolved`.
+
+## Doctor
+
+`soru --json doctor` gives `version`, `engine`, `remote`, `branch`, `path`, `dir` and `checks`: `[{"name", "status", "found", "details", "hint"}]`, with `status` being `ok`, `warning`, `failed` or `note`. A failed check makes it `ok: false` with the code `checks-failed` and exit 1. See [doctor](/docs/guides/doctor/).
 
 ## Failures
 

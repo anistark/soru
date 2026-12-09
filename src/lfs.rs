@@ -21,6 +21,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::exit::{Code, Exit, Failure, Result};
 
+/// For an LFS file whose contents the store doesn't have.
+const MISSING_OBJECT: &str = "the file's contents were never uploaded to the LFS store: \
+    whoever committed it needs to push them (`git lfs push --all origin`)";
+
 const VERSION_LINE: &str = "version https://git-lfs.github.com/spec/v1";
 const MEDIA_TYPE: &str = "application/vnd.git-lfs+json";
 
@@ -74,8 +78,7 @@ impl Pointer {
 
     /// The pointer for the file at `path` (read once, in chunks).
     pub fn of_file(path: &Path) -> Result<Self> {
-        let fail =
-            |e: std::io::Error| Failure::error(format!("couldn't read {}: {e}", path.display()));
+        let fail = |e: std::io::Error| Failure::io("read", path, &e);
         let mut file = File::open(path).map_err(fail)?;
         let mut hasher = gix::hash::hasher(gix::hash::Kind::Sha256);
         let mut buf = vec![0; 1 << 16];
@@ -90,7 +93,7 @@ impl Pointer {
         }
         let oid = hasher
             .try_finalize()
-            .map_err(|e| Failure::error(format!("couldn't hash {}: {e}", path.display())))?;
+            .map_err(|e| Failure::bug(format!("couldn't hash {}: {e}", path.display())))?;
         Ok(Self {
             oid: oid.to_hex().to_string(),
             size,
@@ -101,7 +104,7 @@ impl Pointer {
 /// What git-lfs commits for the file at `path`: its pointer (and the object to upload), or the
 /// file itself when it's empty or already a pointer.
 pub fn clean(path: &Path) -> Result<(Vec<u8>, Option<Pointer>)> {
-    let fail = |e: std::io::Error| Failure::error(format!("couldn't read {}: {e}", path.display()));
+    let fail = |e: std::io::Error| Failure::io("read", path, &e);
     let len = fs::metadata(path).map_err(fail)?.len();
     if len == 0 {
         return Ok((Vec::new(), None));
@@ -147,6 +150,10 @@ pub fn upload(
                 .and_then(|_| fs::rename(temp_beside(&dest), &dest))
                 .map_err(|e| {
                     Failure::error(format!("couldn't store {} in LFS: {e}", path.display()))
+                        .with_hint(format!(
+                            "check that your user may write to the LFS store at {}",
+                            store.display()
+                        ))
                 })?;
             sent += 1;
         }
@@ -169,8 +176,7 @@ pub fn upload(
             continue;
         };
         if let Some(action) = actions.upload {
-            let file = File::open(path)
-                .map_err(|e| Failure::error(format!("couldn't read {}: {e}", path.display())))?;
+            let file = File::open(path).map_err(|e| Failure::io("read", path, &e))?;
             let body = reqwest::blocking::Body::sized(file, pointer.size);
             let request = api
                 .client
@@ -219,6 +225,7 @@ pub fn download(
                         pointer.oid
                     ),
                 )
+                .with_hint(MISSING_OBJECT)
             })?;
             write_checked(&mut src, pointer, dests)?;
         }
@@ -239,6 +246,7 @@ pub fn download(
                 Code::Lfs,
                 format!("the LFS store offered no download for {}", pointer.oid),
             )
+            .with_hint(MISSING_OBJECT)
         })?;
         let Some(dests) = by_oid.get(&pointer) else {
             continue;
@@ -255,8 +263,7 @@ pub fn download(
 fn write_checked(src: &mut dyn Read, pointer: &Pointer, dests: &[&PathBuf]) -> Result<()> {
     let first = dests[0];
     let temp = temp_beside(first);
-    let fail =
-        |e: std::io::Error| Failure::error(format!("couldn't write {}: {e}", first.display()));
+    let fail = |e: std::io::Error| Failure::io("write", first, &e);
     let mut out = File::create(&temp).map_err(fail)?;
     let mut hasher = gix::hash::hasher(gix::hash::Kind::Sha256);
     let mut buf = vec![0; 1 << 16];
@@ -273,7 +280,7 @@ fn write_checked(src: &mut dyn Read, pointer: &Pointer, dests: &[&PathBuf]) -> R
     drop(out);
     let oid = hasher
         .try_finalize()
-        .map_err(|e| Failure::error(format!("couldn't hash a download: {e}")))?
+        .map_err(|e| Failure::bug(format!("couldn't hash a download: {e}")))?
         .to_hex()
         .to_string();
     if oid != pointer.oid || size != pointer.size {
@@ -284,6 +291,10 @@ fn write_checked(src: &mut dyn Read, pointer: &Pointer, dests: &[&PathBuf]) -> R
                 "the LFS download of {} didn't match its pointer (got {oid}, {size} bytes)",
                 first.display()
             ),
+        )
+        .with_hint(
+            "run it again; if it's the same, the copy in the LFS store is damaged, and \
+             whoever has the file needs to upload it again",
         ));
     }
     for dest in dests {
@@ -293,8 +304,7 @@ fn write_checked(src: &mut dyn Read, pointer: &Pointer, dests: &[&PathBuf]) -> R
         if *dest == first {
             continue;
         }
-        fs::copy(&temp, dest)
-            .map_err(|e| Failure::error(format!("couldn't write {}: {e}", dest.display())))?;
+        fs::copy(&temp, dest).map_err(|e| Failure::io("write", dest, &e))?;
     }
     fs::rename(&temp, first).map_err(fail)
 }
@@ -366,7 +376,12 @@ impl BatchObject {
                     "the LFS store refused {}: {} ({})",
                     self.oid, e.message, e.code
                 ),
-            )),
+            )
+            .with_hint(if e.code == 404 {
+                MISSING_OBJECT
+            } else {
+                "check that your login may read and write Git LFS files in this repository"
+            })),
             None => Ok(()),
         }
     }
@@ -408,7 +423,7 @@ impl<'a> Api<'a> {
             .connect_timeout(Duration::from_secs(30))
             .timeout(None)
             .build()
-            .map_err(|e| Failure::error(format!("couldn't set up HTTPS for LFS: {e}")))?;
+            .map_err(|e| Failure::bug(format!("couldn't set up HTTPS for LFS: {e}")))?;
         Ok(Self {
             client,
             href,
@@ -446,6 +461,10 @@ impl<'a> Api<'a> {
                     Code::Lfs,
                     format!("couldn't reach the LFS store at {url}: {e}"),
                 )
+                .with_hint(
+                    "check your network connection, and that the host has Git LFS turned on \
+                     for this repository",
+                )
             })?;
             let status = response.status();
             let has_auth = self
@@ -471,12 +490,15 @@ impl<'a> Api<'a> {
             if !status.is_success() {
                 return Err(http_failure(&url, status, response));
             }
-            let text = response.bytes().map_err(|e| {
-                Failure::error(format!("couldn't read the LFS store's answer: {e}"))
-            })?;
-            let parsed: BatchResponse = serde_json::from_slice(&text).map_err(|e| {
-                Failure::error(format!("couldn't read the LFS store's answer: {e}"))
-            })?;
+            let unreadable = |e: &dyn std::fmt::Display| {
+                Failure::error(format!("couldn't read the LFS store's answer: {e}")).with_hint(
+                    "run it again; if it's the same, check that the address is a Git LFS \
+                     store (a login page or a proxy answers like this)",
+                )
+            };
+            let text = response.bytes().map_err(|e| unreadable(&e))?;
+            let parsed: BatchResponse =
+                serde_json::from_slice(&text).map_err(|e| unreadable(&e))?;
             return Ok(parsed.objects);
         }
         unreachable!("the loop returns")
@@ -503,9 +525,10 @@ impl<'a> Api<'a> {
         {
             request = request.basic_auth(user, Some(password));
         }
-        let response = request
-            .send()
-            .map_err(|e| Failure::coded(Code::Lfs, format!("couldn't {what} an LFS file: {e}")))?;
+        let response = request.send().map_err(|e| {
+            Failure::coded(Code::Lfs, format!("couldn't {what} an LFS file: {e}"))
+                .with_hint("check your network connection, then run it again")
+        })?;
         if !response.status().is_success() {
             let status = response.status();
             return Err(http_failure(&action.href, status, response));
@@ -558,14 +581,21 @@ fn http_failure(
             "check that your credentials can write to this repository (for the native engine: \
              SORU_TOKEN or the host's token variable, or a gh/glab login)",
         );
+    } else {
+        failure = failure.with_hint(
+            "run it again in a while; if it's the same, the host's Git LFS service is the \
+             place to look",
+        );
     }
     failure
 }
 
 /// The batch API's base URL and extra headers for `remote`.
 fn endpoint(remote: &str, operation: &str) -> Result<(String, Vec<(String, String)>)> {
-    let url = gix::url::parse(gix::bstr::BStr::new(remote))
-        .map_err(|e| Failure::error(format!("couldn't read the remote URL {remote}: {e}")))?;
+    let url = gix::url::parse(gix::bstr::BStr::new(remote)).map_err(|e| {
+        Failure::error(format!("couldn't read the remote URL {remote}: {e}"))
+            .with_hint("check the remote's address")
+    })?;
     let host = url.host().unwrap_or_default().to_string();
     let path = url.path.to_string();
     let path = path.trim_start_matches('/').trim_end_matches('/');
@@ -596,7 +626,8 @@ fn endpoint(remote: &str, operation: &str) -> Result<(String, Vec<(String, Strin
                 "soru can't reach an LFS store for {} remotes",
                 other.as_str()
             ),
-        )),
+        )
+        .with_hint("use the https://, SSH or file:// address of the repository")),
     }
 }
 

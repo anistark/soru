@@ -43,18 +43,18 @@ permalink: /cli/
           {% for p in rows %}
           {% if loop.first or rows[loop.index0 - 1].group != p.group %}<li class="group" aria-hidden="true">{{ p.group }}</li>{% endif %}
           <li class="param" data-id="{{ p.id }}">
-            <button class="toggle" type="button" aria-pressed="{{ 'true' if p.on else 'false' }}" data-text="{{ p.sample if p.kind == 'arg' else p.long }}"{% if p.kind == 'option' and p.sample %} data-value="{{ p.sample }}"{% endif %}>
+            <button class="toggle" type="button" aria-pressed="{{ 'true' if p.on else 'false' }}" data-text="{{ p.long if p.kind == 'option' else ('' if p.choices else p.sample) }}"{% if p.kind == 'option' and p.sample %} data-value="{{ p.sample }}"{% endif %}>
               <span class="box" aria-hidden="true"></span><span class="label">{{ p.label }}</span>
             </button>
             {% if p.choices %}
-            <span class="chips">{% for c in p.choices %}<button class="chip" type="button" data-value="{{ c.value }}" aria-pressed="{{ 'true' if c.value == p.default else 'false' }}">{{ c.value }}</button>{% endfor %}</span>
+            <span class="chips">{% for c in p.choices %}<button class="chip" type="button" data-value="{{ c.value }}" aria-pressed="{{ 'true' if c.value == (p.default or p.sample) else 'false' }}">{{ c.value }}</button>{% endfor %}</span>
             {% endif %}
             <p class="about">{{ p.about | inline | safe }}</p>
             <div class="explain">
               <h3>{{ p.label }}</h3>
               <p class="about">{{ p.about | inline | safe }}</p>
               {{ p.detail | md | safe }}
-              {% if p.choices %}
+              {% if p.choices and p.choices[0].about %}
               <dl class="choices">{% for c in p.choices %}<dt>{{ c.value }}</dt><dd>{{ c.about | inline | safe }}</dd>{% endfor %}</dl>
               {% endif %}
               {% if p.sample %}<p class="dim">in this example: <code>{{ p.sample }}</code></p>{% endif %}

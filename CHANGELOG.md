@@ -14,9 +14,15 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 - The git engine stops instead of silently deleting entries it can't hold (`.git/…` or `..` inside the path upstream). The native engine keeps them.
 
 ### Changed
+- Every error now ends with a `hint:` saying what to do next. A git that has no saved login, an SSH key the host didn't take and a repository that isn't there each get their own.
+- A folder that doesn't exist and a file given where a folder belongs are told apart (`... doesn't exist`, `... is a file, not a folder`). The code is still `not-a-folder`.
 - `soru --help` (and bare `soru`) opens with a pixel wordmark and colours its headings, commands and flags on a terminal, and ends with a link to the docs. Piped help stays plain, `NO_COLOR` turns the colours off, and `--version` is still one line.
 
 ### Added
+- `soru doctor`: checks what a push depends on (git, who commits, the remote and branch, what's at the path, whether your login may push, the host's branch rules) and says what to do about anything that's off. It asks the host without pushing anything. Exit 1 and the new code `checks-failed` when a check fails, and `--json` gives the list.
+- `soru completions <shell>` prints a completion script for bash, zsh, fish, elvish and powershell.
+- `soru man` prints a man page (`soru man push` for a command's), and `soru man --dir <dir>` writes them all into a folder.
+- Prebuilt binaries: from this release on, each release on GitHub has archives for macOS and Linux (Apple silicon, Intel, ARM64) with the binary, completions and man pages. `cargo binstall soru` installs from them.
 - A [security and testing](https://anistark.github.io/soru/docs/reference/security/) page: what soru refuses to do with someone else's repository, how it treats secrets, and how it's tested (every transport, random cases, failures on purpose, hostile repositories).
 - The site has a landing page, and a web terminal at [/cli/](https://anistark.github.io/soru/cli/): click a command together from its arguments and options, and see what each one means and what soru prints. The docs moved under `/docs/`.
 - `soru --version` in a terminal says when a newer release is on crates.io, with the command to update. It gives up after two seconds and stays quiet offline. Piped, it prints only the version line. `SORU_NO_UPDATE_CHECK=1` turns it off.

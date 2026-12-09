@@ -20,7 +20,7 @@ test *args:
 
 # Run the end-to-end tests on the native engine (pass a filter to run some)
 test-native *args:
-    SORU_ENGINE=native cargo test --test cli --test sync --test review --test fidelity --test json --test mcp --test security --test failures --test hosts --test props {{args}}
+    SORU_ENGINE=native cargo test --test cli --test sync --test review --test fidelity --test json --test mcp --test security --test failures --test hosts --test props --test doctor {{args}}
 
 # Serve the docs site with live reload on http://localhost:8080 (needs pnpm)
 docs:
@@ -40,6 +40,30 @@ check:
     cargo clippy --all-targets -- -D warnings
     cargo test
     just test-native
+
+# Build the release archive for a target into dist/: the binary with its completions and man pages (what the release workflow runs)
+package target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target="{{target}}"
+    name="soru-$target"
+    cargo build --release --locked --target "$target"
+    bin="target/$target/release/soru"
+    rm -rf "dist/$name" "dist/$name.tar.gz" "dist/$name.tar.gz.sha256"
+    mkdir -p "dist/$name/completions" "dist/$name/man"
+    cp "$bin" README.md CHANGELOG.md LICENSE "dist/$name/"
+    "$bin" completions bash > "dist/$name/completions/soru.bash"
+    "$bin" completions zsh > "dist/$name/completions/_soru"
+    "$bin" completions fish > "dist/$name/completions/soru.fish"
+    "$bin" man --dir "dist/$name/man"
+    tar -C dist -czf "dist/$name.tar.gz" "$name"
+    cd dist
+    if command -v sha256sum >/dev/null; then
+        sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+    else
+        shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+    fi
+    echo "dist/$name.tar.gz"
 
 # Publish this version to crates.io from this machine, after the checks, then tag it (try `just publish --dry-run`)
 [no-exit-message]

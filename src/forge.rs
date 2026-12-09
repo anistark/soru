@@ -1,5 +1,6 @@
 //! Git hosts: web links, and opening pull requests through the host's own CLI (`gh`, `glab`,
-//! `tea`). soru talks to hosts only through git and these CLIs, so it has no HTTP client.
+//! `tea`). What soru asks a host beyond Git itself (pull requests, branch rules) goes through
+//! these CLIs, which hold the user's login.
 
 use std::env;
 use std::io::ErrorKind;
@@ -44,7 +45,7 @@ impl Forge {
         }
     }
 
-    fn cli(self) -> &'static str {
+    pub fn cli(self) -> &'static str {
         match self {
             Self::GitHub => "gh",
             Self::GitLab => "glab",
@@ -52,7 +53,7 @@ impl Forge {
         }
     }
 
-    fn cli_name(self) -> &'static str {
+    pub fn cli_name(self) -> &'static str {
         match self {
             Self::GitHub => "gh (the GitHub CLI)",
             Self::GitLab => "glab (the GitLab CLI)",
@@ -60,7 +61,7 @@ impl Forge {
         }
     }
 
-    fn login(self) -> &'static str {
+    pub fn login(self) -> &'static str {
         match self {
             Self::GitHub => "gh auth login",
             Self::GitLab => "glab auth login",
@@ -262,6 +263,114 @@ pub fn open(repo: &Repo, pr: &PullRequest<'_>) -> Result<Opened> {
     Err(cli_failure(f, &out))
 }
 
+/// Whether the host's CLI can be used here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cli {
+    Missing,
+    /// Installed, but not logged in to this host.
+    LoggedOut,
+    Ready,
+}
+
+/// Whether the forge's CLI is installed and logged in to the repository's host. `tea` has no
+/// command that says, so an installed `tea` counts as ready.
+pub fn cli(repo: &Repo) -> Cli {
+    let args: &[&str] = match repo.forge {
+        Forge::GitHub | Forge::GitLab if !repo.host.is_empty() => {
+            &["auth", "status", "--hostname", &repo.host]
+        }
+        Forge::GitHub | Forge::GitLab => &["auth", "status"],
+        Forge::Forgejo => &["--version"],
+    };
+    match run(repo.forge, args) {
+        Err(_) => Cli::Missing,
+        Ok(out) if out.status.success() => Cli::Ready,
+        Ok(_) => Cli::LoggedOut,
+    }
+}
+
+/// What the host says about pushing straight to a branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Protection {
+    /// No rule found.
+    Open,
+    /// A rule says changes come through a pull request.
+    NeedsRequest,
+    /// Protected, without saying how (the details need admin rights).
+    Protected,
+    /// The host says this login can't push to it.
+    Closed,
+    /// Couldn't ask, and why.
+    Unknown(String),
+}
+
+/// Ask the host's API (through its CLI) how `branch` is protected.
+pub fn protection(repo: &Repo, branch: &str) -> Protection {
+    let api = |path: &str, jq: Option<&str>| -> std::result::Result<String, String> {
+        let mut args = vec!["api", path];
+        if !repo.host.is_empty() {
+            args.extend(["--hostname", &repo.host]);
+        }
+        if let Some(jq) = jq {
+            args.extend(["--jq", jq]);
+        }
+        let out = run(repo.forge, &args).map_err(|f| f.message)?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        } else {
+            let said = String::from_utf8_lossy(&out.stderr);
+            Err(said
+                .lines()
+                .next()
+                .unwrap_or("it failed")
+                .trim()
+                .to_string())
+        }
+    };
+    let unknown = |why: String| Protection::Unknown(format!("{} said: {why}", repo.forge.cli()));
+    match repo.forge {
+        Forge::GitHub => {
+            let branches = format!("repos/{}/branches/{}", repo.path, encode(branch));
+            let protected = match api(&branches, Some(".protected")) {
+                Ok(answer) => answer == "true",
+                Err(why) => return unknown(why),
+            };
+            // Rulesets are separate from classic protection, and readable by anyone.
+            let rules = format!("repos/{}/rules/branches/{}", repo.path, encode(branch));
+            let rules = api(&rules, Some("[.[].type] | join(\",\")")).unwrap_or_default();
+            if rules.split(',').any(|rule| rule == "pull_request") {
+                Protection::NeedsRequest
+            } else if protected {
+                Protection::Protected
+            } else {
+                Protection::Open
+            }
+        }
+        Forge::GitLab => {
+            let project = repo.path.replace('/', "%2F");
+            let branch = encode(branch).replace('/', "%2F");
+            let path = format!("projects/{project}/repository/branches/{branch}");
+            let answer = match api(&path, None) {
+                Ok(answer) => answer,
+                Err(why) => return unknown(why),
+            };
+            let Ok(found) = serde_json::from_str::<serde_json::Value>(&answer) else {
+                return unknown("something that isn't JSON".into());
+            };
+            if found["can_push"] == false {
+                Protection::Closed
+            } else if found["protected"] == true {
+                Protection::Protected
+            } else {
+                Protection::Open
+            }
+        }
+        Forge::Forgejo => {
+            Protection::Unknown("soru can't ask Forgejo or Gitea about branch rules".into())
+        }
+    }
+}
+
 fn run(forge: Forge, args: &[&str]) -> Result<Output> {
     Command::new(forge.cli())
         .args(args)
@@ -279,6 +388,7 @@ fn run(forge: Forge, args: &[&str]) -> Result<Output> {
                 .with_hint(format!("install it and run `{}`", forge.login()))
             } else {
                 Failure::error(format!("couldn't run {}: {e}", forge.cli()))
+                    .with_hint(format!("check that `{} --version` runs", forge.cli()))
             }
         })
 }

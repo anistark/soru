@@ -72,6 +72,22 @@ pub fn credentials_for(url: &str) -> Option<(String, String)> {
     Auth::new(url).credentials(user.as_deref())
 }
 
+/// Where credentials for `remote` would come from, by name and never by value: the first
+/// token variable that's set, or the host CLI that's logged in.
+pub fn source(remote: &str) -> Option<String> {
+    let auth = Auth::new(remote);
+    let host = auth.host.as_deref()?;
+    let variable = variables(auth.forge, host)
+        .into_iter()
+        .find(|(var, _)| token_from_env(var).is_some());
+    if let Some((var, _)) = variable {
+        return Some(var.to_string());
+    }
+    let forge = auth.forge?;
+    token_from_cli(forge, host)?;
+    Some(format!("{}'s login", forge.cli()))
+}
+
 /// Token variables to try, with the username a variable implies (if any).
 fn variables(forge: Option<Forge>, host: &str) -> Vec<(&'static str, Option<&'static str>)> {
     let mut vars = vec![("SORU_TOKEN", None)];

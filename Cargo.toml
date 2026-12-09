@@ -11,7 +11,7 @@ homepage = "https://github.com/anistark/soru"
 readme = "README.md"
 keywords = ["git", "cli", "push", "monorepo", "no-clone"]
 categories = ["command-line-utilities", "development-tools"]
-exclude = ["plan/", ".github/", "assets/", "AGENTS.md", "CLAUDE.md", "justfile", "action.yml", "docs/"]
+exclude = ["plan/", ".github/", "assets/", "AGENTS.md", "CLAUDE.md", "justfile", "action.yml", "docs/", "dist/"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
@@ -20,6 +20,15 @@ toml = "1"
 gix = { version = "0.91", default-features = false, features = ["sha1", "sha256", "blocking-http-transport-reqwest-rust-tls", "dirwalk"] }
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
 serde_json = "1"
+clap_complete = "4"
+clap_mangen = "0.3"
+
+# `cargo binstall soru` downloads the archive the release workflow builds for this machine
+# instead of compiling.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/soru-{ target }.tar.gz"
+pkg-fmt = "tgz"
+bin-dir = "soru-{ target }/{ bin }"
 
 [profile.release]
 lto = true

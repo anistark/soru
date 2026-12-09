@@ -39,13 +39,21 @@ On the Linux kernel repository (97k files), soru gets ready to push in about 3 s
 cargo install soru
 ```
 
+**As a prebuilt binary,** for releases after 0.6.0 (macOS and Linux, Intel and ARM), with [cargo-binstall](https://github.com/cargo-bins/cargo-binstall) or from the [latest release](https://github.com/anistark/soru/releases/latest):
+
+```sh
+cargo binstall soru
+```
+
 **From GitHub,** for the latest unreleased changes on `main`:
 
 ```sh
 cargo install --git https://github.com/anistark/soru
 ```
 
-Either way you need Rust 1.95 or newer.
+Building it needs Rust 1.95 or newer.
+
+Shell completions and man pages come from soru itself: `soru completions zsh > ~/.zfunc/_soru` (also bash, fish, elvish and powershell) and `soru man --dir ~/.local/share/man/man1`. The release archives carry both.
 
 In a terminal, `soru --version` tells you when a newer release is out and how to update (`cargo install soru --locked`). Piped, it prints only the version. `SORU_NO_UPDATE_CHECK=1` turns the check off.
 
@@ -57,10 +65,15 @@ By default soru runs git 2.34 or newer from your `PATH`, with your git credentia
 soru push [<dir>] [<target>] [options]    # send a folder to <target>
 soru pull [<target>] [<dir>] [--merge]    # download a folder, or update one
 soru status [<dir>]                       # what a push or pull would do
-soru mcp                                  # serve these as MCP tools, for AI agents
+soru doctor [<target> | <dir>]            # check that a push can work, and what's in the way
+soru mcp                                  # serve push, pull and status as MCP tools, for AI agents
+soru completions <shell>                  # print a completion script
+soru man [<command>] [--dir <dir>]        # print a man page, or write them all into a folder
 ```
 
 Global options: `--engine git|native` (see [Engines](#engines)) and `--json` (see [Automation](#automation)).
+
+`soru doctor` only looks: it checks git, who commits, that the repository and branch answer, what's at the path, whether your login may push (without pushing), and what the host says about the branch's rules. Every line is `ok`, `warn`, `fail` or `note`, with a hint for what to do. It exits 1 when a check failed.
 
 After the first push or pull, a folder remembers its target, so inside it a bare `soru push`, `soru pull` or `soru status` is enough.
 
@@ -207,7 +220,7 @@ soru --json push ./site anistark/soru@main:docs
 
 | Exit | Codes |
 |---|---|
-| 1 | `error`, `network`, `git-missing`, `identity`, `missing-branch`, `missing-path`, `path-not-folder`, `gave-up`, `cancelled`, `delete-refused`, `empty-folder`, `state`, `sign-failed`, `pr-failed`, `lfs`, `symlink`, `sha256-unsupported`, `unsupported-server` |
+| 1 | `error`, `network`, `git-missing`, `identity`, `missing-branch`, `missing-path`, `path-not-folder`, `gave-up`, `cancelled`, `delete-refused`, `empty-folder`, `state`, `sign-failed`, `pr-failed`, `lfs`, `symlink`, `sha256-unsupported`, `unsupported-server`, `checks-failed` |
 | 2 | `usage`, `invalid-target`, `no-target`, `not-a-folder`, `not-empty`, `tracks-elsewhere`, `unknown-forge`, `insecure-http` |
 | 3 | `conflict`, `unresolved`, `unmerged`, `path-exists`, `path-blocked` |
 | 4 | `refused`, `auth`, `protected-branch` |
@@ -274,7 +287,7 @@ soru never overwrites a change it hasn't seen. For a tracked folder that's decid
 | 3 | Conflict: changed on both sides, or exists in `add` mode, or a pull left files to resolve |
 | 4 | The host refused (auth, permissions, protected branch, server hook) |
 
-`--json`, MCP and the library also give a finer, stable [error code](#error-codes).
+`--json`, MCP and the library also give a finer, stable [error code](#error-codes). Every error ends with a `hint:` line that says what to do next.
 
 ## How it works
 

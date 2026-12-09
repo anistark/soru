@@ -1,6 +1,6 @@
 ---
 title: "Install"
-description: "Install soru from crates.io or from GitHub, and what it needs."
+description: "Install soru from crates.io, as a prebuilt binary or from GitHub, with shell completions and man pages."
 section: start
 order: 1
 ---
@@ -12,6 +12,31 @@ The recommended way, with a Rust toolchain (1.95 or newer):
 ```console
 $ cargo install soru
 ```
+
+## Prebuilt binaries
+
+Releases after 0.6.0 come with binaries for macOS and Linux, on Apple silicon, Intel and ARM, so nothing has to compile. With [cargo-binstall](https://github.com/cargo-bins/cargo-binstall):
+
+```console
+$ cargo binstall soru
+```
+
+Or by hand, from the [latest release](https://github.com/anistark/soru/releases/latest). Each archive holds the `soru` binary, shell completions and man pages, and has a `.sha256` file next to it:
+
+| Machine | Archive |
+|---|---|
+| macOS, Apple silicon | `soru-aarch64-apple-darwin.tar.gz` |
+| macOS, Intel | `soru-x86_64-apple-darwin.tar.gz` |
+| Linux, x86-64 | `soru-x86_64-unknown-linux-musl.tar.gz` |
+| Linux, ARM64 | `soru-aarch64-unknown-linux-musl.tar.gz` |
+
+```console
+$ curl -LO https://github.com/anistark/soru/releases/latest/download/soru-x86_64-unknown-linux-musl.tar.gz
+$ tar -xzf soru-x86_64-unknown-linux-musl.tar.gz
+$ install soru-x86_64-unknown-linux-musl/soru ~/.local/bin/
+```
+
+The Linux binaries are static, so they run on any distribution.
 
 ## From GitHub
 
@@ -35,7 +60,30 @@ soru {{ site.version }}
 $ soru push --dry-run ./some-folder owner/repo:some/path
 ```
 
-A dry run fetches, compares and prints the change list, and pushes nothing.
+A dry run fetches, compares and prints the change list, and pushes nothing. To check the whole setup at once (git, who commits, the remote, whether your login may push), run [`soru doctor`](/docs/guides/doctor/) with the same target.
+
+## Shell completions
+
+`soru completions <shell>` prints a completion script for bash, zsh, fish, elvish or powershell. Save it where your shell looks:
+
+```console
+$ soru completions zsh > ~/.zfunc/_soru                          # a folder on your fpath
+$ soru completions bash > ~/.local/share/bash-completion/completions/soru
+$ soru completions fish > ~/.config/fish/completions/soru.fish
+```
+
+For zsh, the folder has to be on `fpath` before `compinit` runs in your `~/.zshrc` (`fpath=(~/.zfunc $fpath)`). Print the script again after an update, so it matches the soru you have. The release archives carry the same scripts in `completions/`.
+
+## Man pages
+
+`soru man` prints the manual page of soru, and `soru man push` that of a command. To install them all:
+
+```console
+$ soru man --dir ~/.local/share/man/man1
+$ man soru-push
+```
+
+That writes `soru.1` and one page per command (`soru-push.1`, `soru-pull.1`, and so on). `~/.local/share/man` is on the default `MANPATH` of most Linux systems. On macOS, add it: `export MANPATH="$HOME/.local/share/man:$MANPATH"`.
 
 ## Updating
 
@@ -54,4 +102,4 @@ It reads soru's entry in the crates.io index (the same file cargo reads), gives 
 
 ## In CI
 
-The [GitHub Action](/docs/automation/action/) installs and caches soru for you. Anywhere else, `cargo install soru --locked` works, and soru never prompts without a terminal.
+The [GitHub Action](/docs/automation/action/) installs and caches soru for you. Anywhere else, `cargo binstall soru` or `cargo install soru --locked` works, and soru never prompts without a terminal.

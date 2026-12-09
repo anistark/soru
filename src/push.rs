@@ -105,14 +105,14 @@ pub struct Report {
 }
 
 /// What the push found at the target path on a tip.
-struct Upstream {
+pub(crate) struct Upstream {
     tip: Oid,
-    current: Option<crate::engine::Entry>,
+    pub(crate) current: Option<crate::engine::Entry>,
     /// The folder's tree, when there's a folder at the path.
     tree: Option<Oid>,
 }
 
-fn look<E: Engine>(engine: &mut E, tip: Oid, path: &str) -> Result<Upstream> {
+pub(crate) fn look<E: Engine>(engine: &mut E, tip: Oid, path: &str) -> Result<Upstream> {
     let current = engine.entry(&tip, path)?;
     if current.is_none() {
         // A new path can only go below folders. If something on the way is a file, making
@@ -826,10 +826,10 @@ fn confirm_deletes(changes: &[Change], branch: &str, path: &str, ui: &mut dyn Ui
     );
     match ui.confirm(&question) {
         Some(true) => Ok(()),
-        Some(false) => Err(Failure::coded(
-            Code::Cancelled,
-            "cancelled; nothing was pushed",
-        )),
+        Some(false) => Err(
+            Failure::coded(Code::Cancelled, "cancelled; nothing was pushed")
+                .with_hint("--dry-run lists every change; --mode overlay pushes without deleting"),
+        ),
         None => Err(Failure::coded(
             Code::DeleteRefused,
             format!("refusing to delete {n} files from {branch}:{path} without confirmation"),
@@ -952,6 +952,9 @@ mod tests {
         }
         fn http_credentials(&mut self, url: &str) -> Result<Option<(String, String)>> {
             self.inner.http_credentials(url)
+        }
+        fn can_push(&mut self, tip: &Oid, branch: &str) -> Result<()> {
+            self.inner.can_push(tip, branch)
         }
     }
 

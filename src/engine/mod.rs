@@ -44,10 +44,10 @@ impl Scratch {
     /// could have planted a repository in it) and readable only by this user.
     pub fn create() -> Result<Self> {
         let fail = |path: &Path, e: std::io::Error| {
-            Failure::error(format!(
-                "couldn't create a scratch directory at {}: {e}",
-                path.display()
-            ))
+            Failure::scratch(
+                &format!("create a scratch directory at {}", path.display()),
+                &e,
+            )
         };
         if let Some(dir) = env::var_os(SCRATCH_ENV).filter(|d| !d.is_empty()) {
             let path = PathBuf::from(dir);
@@ -72,9 +72,8 @@ impl Scratch {
     pub fn fresh_repo_dir(&self) -> Result<PathBuf> {
         let git_dir = self.path.join("repo.git");
         if git_dir.exists() {
-            fs::remove_dir_all(&git_dir).map_err(|e| {
-                Failure::error(format!("couldn't clear {}: {e}", git_dir.display()))
-            })?;
+            fs::remove_dir_all(&git_dir)
+                .map_err(|e| Failure::scratch(&format!("clear {}", git_dir.display()), &e))?;
         }
         Ok(git_dir)
     }
@@ -325,6 +324,16 @@ pub trait Engine {
 
     /// A username and password for an HTTPS URL of the remote (for the LFS store), if any.
     fn http_credentials(&mut self, url: &str) -> Result<Option<(String, String)>>;
+    /// Ask the host whether this login may push to `branch` (whose tip is `tip`), without
+    /// sending anything: the conversation stops once the host's receiving side has answered.
+    /// A branch rule that refuses the push itself (protection, a hook) only shows on a real
+    /// push.
+    fn can_push(&mut self, tip: &Oid, branch: &str) -> Result<()>;
+    /// Where the host's login for this remote comes from, by name and never by value (a
+    /// variable, a host CLI), when the engine finds credentials itself.
+    fn credential_source(&mut self) -> Option<String> {
+        None
+    }
 }
 
 /// Lets the CLI pick an engine at run time.
@@ -382,6 +391,12 @@ impl Engine for Box<dyn Engine> {
     }
     fn http_credentials(&mut self, url: &str) -> Result<Option<(String, String)>> {
         (**self).http_credentials(url)
+    }
+    fn can_push(&mut self, tip: &Oid, branch: &str) -> Result<()> {
+        (**self).can_push(tip, branch)
+    }
+    fn credential_source(&mut self) -> Option<String> {
+        (**self).credential_source()
     }
 }
 

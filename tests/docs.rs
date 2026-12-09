@@ -43,10 +43,14 @@ fn flags(help: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// The arguments `--help` lists (`DIR` from `  [DIR]`).
+/// The arguments `--help` lists (`DIR` from `  [DIR]`, `SHELL` from `  <SHELL>`).
 fn arguments(help: &str) -> Vec<String> {
     help.lines()
-        .filter_map(|line| line.strip_prefix("  [")?.strip_suffix(']'))
+        .filter_map(|line| {
+            let optional = line.strip_prefix("  [").and_then(|l| l.strip_suffix(']'));
+            let required = line.strip_prefix("  <").and_then(|l| l.strip_suffix('>'));
+            optional.or(required)
+        })
         .map(str::to_string)
         .collect()
 }
@@ -97,7 +101,19 @@ fn the_web_terminal_matches_help() {
         for p in &params {
             let id = p["long"].as_str().unwrap_or_else(|| text(&p["name"]));
             lines.push((id.to_string(), text(&p["about"])));
-            for choice in list(&p["choices"]) {
+            // Values clap describes are checked word for word. The ones it only lists
+            // (`[possible values: bash, zsh]`) are checked as that list.
+            let choices = list(&p["choices"]);
+            if choices.iter().all(|c| text(&c["about"]).is_empty()) && !choices.is_empty() {
+                let values: Vec<&str> = choices.iter().map(|c| text(&c["value"])).collect();
+                let listed = format!("[possible values: {}]", values.join(", "));
+                assert!(
+                    flat_help.contains(&listed),
+                    "`soru {name} --help` doesn't list these values of {id}: {listed}"
+                );
+                continue;
+            }
+            for choice in choices {
                 lines.push((
                     format!("{id} {}", text(&choice["value"])),
                     text(&choice["about"]),

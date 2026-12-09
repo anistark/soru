@@ -123,7 +123,15 @@ pub fn run<E: Engine>(engine: &mut E, req: &Request<'_>, ui: &mut dyn Ui) -> Res
             return Err(Failure::coded(
                 Code::PathNotFolder,
                 format!("{path} is a {} on {branch}, not a folder", e.kind.noun()),
-            ));
+            )
+            .with_hint(match path.rsplit_once('/') {
+                Some((parent, _)) => {
+                    format!("soru pulls folders: pull the one it's in, {parent}")
+                }
+                None => {
+                    "soru pulls folders, and this one sits at the top of the repository".to_string()
+                }
+            }));
         }
         None => {
             return Err(Failure::coded(
@@ -187,8 +195,7 @@ fn fresh<E: Engine>(
         )
         .with_hint("pull into a new or empty folder"));
     }
-    fs::create_dir_all(dir)
-        .map_err(|e| Failure::error(format!("couldn't create {}: {e}", dir.display())))?;
+    fs::create_dir_all(dir).map_err(|e| Failure::io("create", dir, &e))?;
     let (write, skipped): (Files, Files) = upstream
         .clone()
         .into_iter()
@@ -415,9 +422,7 @@ fn resolve<E: Engine>(
             } else {
                 let (merged, conflicted) = engine.merge(&base, &ours, &theirs)?;
                 let dst = inside(dir, path)?;
-                fs::write(&dst, merged).map_err(|e| {
-                    Failure::error(format!("couldn't write {}: {e}", dst.display()))
-                })?;
+                fs::write(&dst, merged).map_err(|e| Failure::io("write", &dst, &e))?;
                 if conflicted {
                     report.conflicts.push(path.clone());
                 } else {
@@ -447,17 +452,14 @@ fn is_binary(bytes: &[u8]) -> bool {
 }
 
 fn read(path: &Path) -> Result<Vec<u8>> {
-    fs::read(path).map_err(|e| Failure::error(format!("couldn't read {}: {e}", path.display())))
+    fs::read(path).map_err(|e| Failure::io("read", path, &e))
 }
 
 fn is_non_empty(dir: &Path) -> Result<bool> {
     match fs::read_dir(dir) {
         Ok(mut entries) => Ok(entries.next().is_some()),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(Failure::error(format!(
-            "couldn't open {}: {e}",
-            dir.display()
-        ))),
+        Err(e) => Err(Failure::io("open", dir, &e)),
     }
 }
 
@@ -466,7 +468,12 @@ fn is_non_empty(dir: &Path) -> Result<bool> {
 fn inside(dir: &Path, path: &str) -> Result<PathBuf> {
     // Left alone long before this (push::left_alone): checked again where it matters most.
     if let Some(why) = crate::names::danger(path) {
-        return Err(Failure::error(format!("won't write {path}: {why}")));
+        return Err(
+            Failure::error(format!("won't write {path}: {why}")).with_hint(
+                "a repository shouldn't hold a name like that: look at it on the host before \
+             trusting the rest",
+            ),
+        );
     }
     let mut at = dir.to_path_buf();
     let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
@@ -496,7 +503,7 @@ fn inside(dir: &Path, path: &str) -> Result<PathBuf> {
 
 /// Copy `src` (a file or symlink from a checkout) to `dst`, replacing whatever is there.
 fn place(src: &Path, dst: &Path) -> Result<()> {
-    let fail = |e: std::io::Error| Failure::error(format!("couldn't write {}: {e}", dst.display()));
+    let fail = |e: std::io::Error| Failure::io("write", dst, &e);
     if let Some(parent) = dst.parent() {
         fs::create_dir_all(parent).map_err(fail)?;
     }
@@ -507,8 +514,7 @@ fn place(src: &Path, dst: &Path) -> Result<()> {
             fs::remove_file(dst).map_err(fail)?;
         }
     }
-    let meta = fs::symlink_metadata(src)
-        .map_err(|e| Failure::error(format!("couldn't read {}: {e}", src.display())))?;
+    let meta = fs::symlink_metadata(src).map_err(|e| Failure::io("read", src, &e))?;
     #[cfg(unix)]
     if meta.file_type().is_symlink() {
         let link = fs::read_link(src).map_err(fail)?;
@@ -525,10 +531,7 @@ fn remove(dir: &Path, path: &str) -> Result<()> {
         Ok(()) => {}
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         Err(e) => {
-            return Err(Failure::error(format!(
-                "couldn't delete {}: {e}",
-                file.display()
-            )));
+            return Err(Failure::io("delete", &file, &e));
         }
     }
     let mut parent = file.parent();

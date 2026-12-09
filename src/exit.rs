@@ -1,7 +1,11 @@
 //! Exit codes, and the error type that carries one to `main`.
 
 use std::fmt;
+use std::path::Path;
 use std::process::ExitCode;
+
+/// Where a problem that looks like soru's own gets reported.
+pub const ISSUES: &str = "https://github.com/anistark/soru/issues";
 
 /// How soru exits. The numbers are part of the CLI contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +70,8 @@ pub enum Code {
     Sha256Unsupported,
     /// The server lacks something the native engine needs (protocol v2, report-status).
     UnsupportedServer,
+    /// `soru doctor` found something a push would fail on.
+    ChecksFailed,
     // exit 2
     /// Bad arguments.
     Usage,
@@ -126,6 +132,7 @@ impl Code {
             Self::Symlink => "symlink",
             Self::Sha256Unsupported => "sha256-unsupported",
             Self::UnsupportedServer => "unsupported-server",
+            Self::ChecksFailed => "checks-failed",
             Self::Usage => "usage",
             Self::InvalidTarget => "invalid-target",
             Self::NoTarget => "no-target",
@@ -151,9 +158,8 @@ impl Code {
         match self {
             Error | Network | GitMissing | Identity | MissingBranch | MissingPath
             | PathNotFolder | GaveUp | Cancelled | DeleteRefused | EmptyFolder | State
-            | SignFailed | PrFailed | Lfs | Symlink | Sha256Unsupported | UnsupportedServer => {
-                Exit::Error
-            }
+            | SignFailed | PrFailed | Lfs | Symlink | Sha256Unsupported | UnsupportedServer
+            | ChecksFailed => Exit::Error,
             Usage | InvalidTarget | NoTarget | NotAFolder | NotEmpty | TracksElsewhere
             | UnknownForge | InsecureHttp => Exit::Usage,
             Conflict | Unresolved | Unmerged | PathExists | PathBlocked => Exit::Conflict,
@@ -172,7 +178,7 @@ impl Code {
     }
 
     /// Every code, for docs and tests.
-    pub const ALL: [Code; 34] = [
+    pub const ALL: [Code; 35] = [
         Self::Error,
         Self::Network,
         Self::GitMissing,
@@ -191,6 +197,7 @@ impl Code {
         Self::Symlink,
         Self::Sha256Unsupported,
         Self::UnsupportedServer,
+        Self::ChecksFailed,
         Self::Usage,
         Self::InvalidTarget,
         Self::NoTarget,
@@ -256,6 +263,43 @@ impl Failure {
 
     pub fn usage(message: impl Into<String>) -> Self {
         Self::new(Exit::Usage, message)
+    }
+
+    /// A file-system call that failed: `couldn't <action> <path>: <why>`, with the next step
+    /// for that kind of error.
+    pub fn io(action: &str, path: impl AsRef<Path>, e: &std::io::Error) -> Self {
+        use std::io::ErrorKind;
+        let path = path.as_ref().display().to_string();
+        let hint = match e.kind() {
+            ErrorKind::PermissionDenied => {
+                format!("check that your user may {action} {path}")
+            }
+            ErrorKind::NotFound => format!(
+                "{path} isn't there: check the path, and that nothing else is changing the \
+                 folder while soru runs"
+            ),
+            ErrorKind::StorageFull | ErrorKind::QuotaExceeded => {
+                "the disk is full: free some space, then run it again".to_string()
+            }
+            _ => format!("run it again; if it keeps happening, report it at {ISSUES}"),
+        };
+        Self::error(format!("couldn't {action} {path}: {e}")).with_hint(hint)
+    }
+
+    /// soru's scratch folder (in the temp folder) couldn't be used: `couldn't <what>: <why>`.
+    pub fn scratch(what: &str, e: &dyn fmt::Display) -> Self {
+        Self::error(format!("couldn't {what}: {e}")).with_hint(format!(
+            "soru works in a folder of its own under {}: check that it's writable and has \
+             space, or set TMPDIR to a folder that is",
+            std::env::temp_dir().display()
+        ))
+    }
+
+    /// Something soru never expects (an answer it can't read, a state it shouldn't be in).
+    pub fn bug(message: impl Into<String>) -> Self {
+        Self::error(message).with_hint(format!(
+            "this looks like a bug in soru: please report it, with the lines above, at {ISSUES}"
+        ))
     }
 
     pub fn with_hint(mut self, hint: impl Into<String>) -> Self {

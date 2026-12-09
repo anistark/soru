@@ -1,6 +1,6 @@
 ---
 title: "Library"
-description: "Use soru from Rust: push, pull and status with options and typed reports."
+description: "Use soru from Rust: push, pull, status and doctor with options and typed reports."
 section: automation
 order: 4
 ---
@@ -33,6 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - **`soru::push(&PushOptions, &mut dyn Ui) -> Result<Pushed>`.** `Pushed` holds the report and, with `pr`, the pull request. `Pushed::problem()` is a pull request that failed after the push worked.
 - **`soru::pull(&PullOptions, &mut dyn Ui) -> Result<pull::Report>`.** `Report::problem()` is files left in conflict.
 - **`soru::status(&StatusOptions, &mut dyn Ui) -> Result<status::Report>`.**
+- **`soru::doctor(&DoctorOptions, &mut dyn Ui) -> Result<doctor::Report>`.** The [checks](/docs/guides/doctor/) as a list. `Report::problem()` is a failure when a check failed.
 - **`Failure`** has a `code` (`soru::Code`, the [stable codes](/docs/reference/errors/)), an `exit`, a `message`, `details` and a `hint`. `failure.to_json()` gives the `--json` error object.
 - **Reports implement `serde::Serialize`**: their JSON is exactly `--json`'s.
 

@@ -104,6 +104,8 @@ pub fn env(cmd: &mut Command, hermetic: bool) -> &mut Command {
     for (key, value) in vars {
         cmd.env(key, value);
     }
+    // No test waits on crates.io (`soru doctor` would ask it for the newest release).
+    cmd.env("SORU_NO_UPDATE_CHECK", "1");
     if !hermetic {
         // A real host needs the user's config (credentials), but never a signing prompt.
         cmd.env("GIT_CONFIG_COUNT", "1")

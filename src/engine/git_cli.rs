@@ -54,8 +54,10 @@ const GIT_LOCATION_VARS: &[&str] = &[
 /// Check that git is installed and new enough. Returns its version.
 pub fn check_version() -> Result<(u32, u32, u32)> {
     let out = Command::new("git").arg("--version").output().map_err(|e| {
-        Failure::coded(Code::GitMissing, format!("couldn't run git: {e}"))
-            .with_hint("install git (2.34 or newer) and make sure it's on your PATH")
+        Failure::coded(Code::GitMissing, format!("couldn't run git: {e}")).with_hint(
+            "install git (2.34 or newer) and make sure it's on your PATH, or use the \
+                 built-in engine: --engine native",
+        )
     })?;
     let text = String::from_utf8_lossy(&out.stdout);
     let version = parse_version(&text).ok_or_else(|| {
@@ -63,6 +65,10 @@ pub fn check_version() -> Result<(u32, u32, u32)> {
             "couldn't read the git version from `{}`",
             text.trim()
         ))
+        .with_hint(
+            "check what `git --version` prints: soru needs git 2.34 or newer. The built-in \
+             engine works without it: --engine native",
+        )
     })?;
     if (version.0, version.1) < MIN_GIT {
         return Err(Failure::coded(
@@ -72,7 +78,7 @@ pub fn check_version() -> Result<(u32, u32, u32)> {
                 MIN_GIT.0, MIN_GIT.1, version.0, version.1, version.2
             ),
         )
-        .with_hint("upgrade git"));
+        .with_hint("upgrade git, or use the built-in engine: --engine native"));
     }
     Ok(version)
 }
@@ -149,8 +155,7 @@ impl GitCli {
     }
 
     fn output(&self, mut cmd: Command, what: &str) -> Result<Output> {
-        cmd.output()
-            .map_err(|e| Failure::error(format!("couldn't run git to {what}: {e}")))
+        cmd.output().map_err(|e| spawn_failure(what, &e))
     }
 
     fn run(&self, cmd: Command, what: &str) -> Result<Vec<u8>> {
@@ -202,21 +207,20 @@ impl GitCli {
             Ok(text) => excludes.push_str(&text),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => {
-                return Err(Failure::error(format!("couldn't read .soruignore: {e}")));
+                return Err(Failure::io("read", dir.join(".soruignore"), &e));
             }
         }
         let info = self.git_dir.join("info");
         fs::create_dir_all(&info)
             .and_then(|()| fs::write(info.join("exclude"), excludes))
-            .map_err(|e| Failure::error(format!("couldn't set up excludes: {e}")))
+            .map_err(|e| Failure::scratch("set up excludes", &e))
     }
 
     /// A fresh, empty scratch index file.
     fn fresh_index(&self, name: &str) -> Result<PathBuf> {
         let index = self.scratch.path.join(name);
         if index.exists() {
-            fs::remove_file(&index)
-                .map_err(|e| Failure::error(format!("couldn't reset a scratch index: {e}")))?;
+            fs::remove_file(&index).map_err(|e| Failure::scratch("reset a scratch index", &e))?;
         }
         Ok(index)
     }
@@ -338,9 +342,10 @@ impl Engine for GitCli {
             .status
             .success();
         if !valid {
-            return Err(Failure::usage(format!(
-                "`{branch}` isn't a valid branch name"
-            )));
+            return Err(
+                Failure::usage(format!("`{branch}` isn't a valid branch name"))
+                    .with_hint(crate::target::BRANCH_RULES),
+            );
         }
         let tracking = format!("refs/remotes/origin/{branch}");
         let spec = format!("+{refname}:{tracking}");
@@ -390,7 +395,7 @@ impl Engine for GitCli {
         )?;
         for record in split_nul(&out) {
             let parsed = parse_ls_tree(record).ok_or_else(|| {
-                Failure::error(format!("couldn't read git ls-tree output: `{record}`"))
+                Failure::bug(format!("couldn't read git ls-tree output: `{record}`"))
             })?;
             if parsed.1 == path {
                 return Ok(Some(parsed.0));
@@ -400,11 +405,10 @@ impl Engine for GitCli {
     }
 
     fn write_dir(&mut self, dir: &Path, seed: Option<&Oid>) -> Result<DirTree> {
-        let dir = fs::canonicalize(dir)
-            .map_err(|e| Failure::error(format!("couldn't open {}: {e}", dir.display())))?;
+        let dir = fs::canonicalize(dir).map_err(|e| Failure::io("open", dir, &e))?;
         if self.index.exists() {
             fs::remove_file(&self.index)
-                .map_err(|e| Failure::error(format!("couldn't reset the scratch index: {e}")))?;
+                .map_err(|e| Failure::scratch("reset the scratch index", &e))?;
         }
         if let Some(seed) = seed {
             let mut cmd = self.cmd(&["read-tree", seed.as_str()]);
@@ -484,15 +488,15 @@ impl Engine for GitCli {
             .stderr(Stdio::piped());
         let mut child = cmd
             .spawn()
-            .map_err(|e| Failure::error(format!("couldn't run git fast-import: {e}")))?;
+            .map_err(|e| spawn_failure("build the commit", &e))?;
         if let Some(mut stdin) = child.stdin.take() {
             stdin
                 .write_all(stream.as_bytes())
-                .map_err(|e| Failure::error(format!("couldn't write the commit: {e}")))?;
+                .map_err(|e| spawn_failure("build the commit", &e))?;
         }
         let out = child
             .wait_with_output()
-            .map_err(|e| Failure::error(format!("couldn't run git fast-import: {e}")))?;
+            .map_err(|e| spawn_failure("build the commit", &e))?;
         if !out.status.success() {
             return Err(git_failure("build the commit", &out.stderr));
         }
@@ -563,6 +567,30 @@ impl Engine for GitCli {
         }
     }
 
+    fn can_push(&mut self, tip: &Oid, branch: &str) -> Result<()> {
+        // A dry run of pushing the branch's own tip: git talks to the host's receiving side,
+        // which turns away a login that can't push, and sends nothing.
+        let refspec = format!("{tip}:refs/heads/{branch}");
+        let args = [
+            "-c",
+            "push.negotiate=false",
+            "push",
+            "--dry-run",
+            "--porcelain",
+            "--no-verify",
+            "origin",
+            refspec.as_str(),
+        ];
+        let out = self.output(self.cmd(&args), "ask about pushing")?;
+        let answered = out.status.success()
+            || parse_push_porcelain(&String::from_utf8_lossy(&out.stdout)).is_some();
+        if answered {
+            Ok(())
+        } else {
+            Err(remote_failure(&self.remote, "push", &out.stderr))
+        }
+    }
+
     fn changes(&mut self, from: Option<&Oid>, to: &Oid, path: Option<&str>) -> Result<Vec<Change>> {
         let from = from.map_or(EMPTY_TREE, Oid::as_str);
         let mut args = vec![
@@ -579,7 +607,7 @@ impl Engine for GitCli {
             args.extend(["--", path]);
         }
         let out = self.git(&args, "compare trees")?;
-        parse_name_status(&out).ok_or_else(|| Failure::error("couldn't read git diff-tree output"))
+        parse_name_status(&out).ok_or_else(|| Failure::bug("couldn't read git diff-tree output"))
     }
 
     fn tree_files(&mut self, tree: &Oid) -> Result<Files> {
@@ -590,7 +618,7 @@ impl Engine for GitCli {
         split_nul(&out)
             .map(|record| {
                 let (entry, path) = parse_ls_tree(record).ok_or_else(|| {
-                    Failure::error(format!("couldn't read git ls-tree output: `{record}`"))
+                    Failure::bug(format!("couldn't read git ls-tree output: `{record}`"))
                 })?;
                 Ok((path.to_string(), entry))
             })
@@ -636,8 +664,7 @@ impl Engine for GitCli {
         let tree = self.build_tree(None, &updates)?;
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let dest = self.scratch.path.join(format!("checkout-{n}"));
-        fs::create_dir_all(&dest)
-            .map_err(|e| Failure::error(format!("couldn't create a scratch folder: {e}")))?;
+        fs::create_dir_all(&dest).map_err(|e| Failure::scratch("create a scratch folder", &e))?;
         let index = self.fresh_index("index-checkout")?;
         // read-tree -u fetches every missing blob in the tree in one request.
         let mut cmd = Command::new("git");
@@ -659,8 +686,7 @@ impl Engine for GitCli {
         if paths.is_empty() {
             return Ok(Vec::new());
         }
-        let dir = fs::canonicalize(dir)
-            .map_err(|e| Failure::error(format!("couldn't open {}: {e}", dir.display())))?;
+        let dir = fs::canonicalize(dir).map_err(|e| Failure::io("open", dir, &e))?;
         let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
         self.lfs_in(&dir, &paths)
     }
@@ -688,8 +714,7 @@ impl Engine for GitCli {
         if paths.is_empty() || !dir.join(".soruignore").exists() {
             return Ok(Vec::new());
         }
-        let dir = &fs::canonicalize(dir)
-            .map_err(|e| Failure::error(format!("couldn't open {}: {e}", dir.display())))?;
+        let dir = &fs::canonicalize(dir).map_err(|e| Failure::io("open", dir, &e))?;
         self.write_excludes(dir)?;
         let mut input = Vec::new();
         for p in paths {
@@ -734,17 +759,15 @@ pub(crate) fn run_with_input(mut cmd: Command, input: &[u8], what: &str) -> Resu
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| Failure::error(format!("couldn't run git to {what}: {e}")))?;
+    let mut child = cmd.spawn().map_err(|e| spawn_failure(what, &e))?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin
             .write_all(input)
-            .map_err(|e| Failure::error(format!("couldn't run git to {what}: {e}")))?;
+            .map_err(|e| spawn_failure(what, &e))?;
     }
     child
         .wait_with_output()
-        .map_err(|e| Failure::error(format!("couldn't run git to {what}: {e}")))
+        .map_err(|e| spawn_failure(what, &e))
 }
 
 /// Run a prepared `git commit-tree -S <tree> -p <parent> -F -` with these identities (`Name
@@ -796,7 +819,7 @@ pub(crate) fn merge_file(
     let write = |name: &str, bytes: &[u8]| {
         fs::create_dir_all(dir)
             .and_then(|()| fs::write(dir.join(name), bytes))
-            .map_err(|e| Failure::error(format!("couldn't prepare a merge: {e}")))
+            .map_err(|e| Failure::scratch("prepare a merge", &e))
     };
     write("base", base)?;
     write("ours", ours)?;
@@ -804,7 +827,7 @@ pub(crate) fn merge_file(
     cmd.current_dir(dir);
     let out = cmd
         .output()
-        .map_err(|e| Failure::error(format!("couldn't run git to merge a file: {e}")))?;
+        .map_err(|e| spawn_failure("merge a file", &e))?;
     match out.status.code() {
         Some(0) => Ok((out.stdout, false)),
         Some(n) if (1..=127).contains(&n) => Ok((out.stdout, true)),
@@ -837,8 +860,21 @@ fn remote_lines(stderr: &[u8]) -> Vec<String> {
         .collect()
 }
 
+/// git itself couldn't be started (or stopped listening).
+fn spawn_failure(what: &str, e: &std::io::Error) -> Failure {
+    Failure::error(format!("couldn't run git to {what}: {e}")).with_hint(
+        "check that git is installed and on your PATH, or use the built-in engine: --engine \
+         native",
+    )
+}
+
 fn git_failure(what: &str, stderr: &[u8]) -> Failure {
-    Failure::error(format!("git failed to {what}")).with_details(stderr_lines(stderr))
+    Failure::error(format!("git failed to {what}"))
+        .with_details(stderr_lines(stderr))
+        .with_hint(
+            "git's own words are above; if they don't settle it, the built-in engine does the \
+             same job without git: --engine native",
+        )
 }
 
 /// A failed call to the remote: refusals (auth, permissions, missing repository) exit 4,
@@ -848,16 +884,36 @@ fn remote_failure(remote: &str, what: &str, stderr: &[u8]) -> Failure {
     if lines.iter().any(|l| l.contains("mismatched algorithms")) {
         return super::sha256_unsupported(remote);
     }
-    if is_refusal(&lines.join("\n")) {
+    let said = lines.join("\n").to_ascii_lowercase();
+    if is_refusal(&said) {
         Failure::coded(Code::Auth, format!("{remote} refused to let soru {what}"))
             .with_details(lines)
-            .with_hint(
-                "check that the repository exists and that your git credentials can push to it",
-            )
+            .with_hint(refusal_hint(&said))
     } else {
-        Failure::coded(Code::Network, format!("couldn't {what} from {remote}"))
+        Failure::coded(Code::Network, format!("couldn't reach {remote} to {what}"))
             .with_details(lines)
-            .with_hint("check the remote URL and your network connection")
+            .with_hint("check the remote's address and your network connection")
+    }
+}
+
+/// What to do about a refusal, going by what git said (lowercase).
+fn refusal_hint(said: &str) -> &'static str {
+    let no_login = [
+        "could not read username",
+        "could not read password",
+        "terminal prompts",
+    ];
+    if no_login.iter().any(|n| said.contains(n)) {
+        "git has no saved login for this host and couldn't ask for one: set up a credential \
+         helper (for GitHub, `gh auth setup-git`), use the SSH address, or use --engine native, \
+         which reads SORU_TOKEN and the gh or glab login itself"
+    } else if said.contains("publickey") {
+        "the host didn't take your SSH key: check that it's loaded (`ssh-add -l`) and added to \
+         your account, or use the https:// address"
+    } else if said.contains("not found") || said.contains("error: 404") {
+        "check the address; a private repository looks like a missing one until you're logged in"
+    } else {
+        "check that the repository exists and that your git credentials can push to it"
     }
 }
 

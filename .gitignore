@@ -1,4 +1,5 @@
 /target
+/dist
 .DS_Store
 
 # Internal planning notes, design docs and prototypes (never committed)

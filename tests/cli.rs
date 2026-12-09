@@ -21,6 +21,72 @@ fn version_is_one_line_when_piped() {
     assert_eq!(run.stderr, "");
 }
 
+/// `soru completions <shell>` prints a script the shell accepts, covering every command.
+#[test]
+fn completions_are_a_script_for_each_shell() {
+    for shell in ["bash", "zsh", "fish", "elvish", "powershell"] {
+        let run = soru(&["completions", shell]);
+        run.ok();
+        for command in ["push", "pull", "status", "doctor", "dry-run", "engine"] {
+            assert!(
+                run.stdout.contains(command),
+                "{shell} completions don't know `{command}`"
+            );
+        }
+        assert_eq!(run.stderr, "");
+    }
+    // bash is on every machine the tests run on: it must parse what soru prints.
+    let script = TempDir::new("completions");
+    write(
+        &script.join("soru.bash"),
+        soru(&["completions", "bash"]).stdout,
+    );
+    let parsed = Command::new("bash")
+        .arg("-n")
+        .arg(script.join("soru.bash"))
+        .output()
+        .expect("run bash");
+    assert!(
+        parsed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&parsed.stderr)
+    );
+    soru(&["completions", "tcsh"]).exits(2);
+}
+
+/// `soru man` prints one page; `--dir` writes one per command.
+#[test]
+fn man_pages_cover_every_command() {
+    let version = env!("CARGO_PKG_VERSION");
+    let main = soru(&["man"]);
+    main.ok();
+    assert!(main.stdout.contains(".TH soru 1"), "{}", main.stdout);
+    assert!(main.stdout.contains(&format!("soru {version}")));
+    assert!(main.stdout.contains("soru\\-push(1)"), "{}", main.stdout);
+    assert!(!main.stdout.contains('\u{1b}'), "no colours in a man page");
+
+    let push = soru(&["man", "push"]);
+    push.ok();
+    assert!(push.stdout.contains(".TH soru-push 1"), "{}", push.stdout);
+    assert!(push.stdout.contains("\\-\\-dry\\-run"), "{}", push.stdout);
+
+    let out = TempDir::new("man");
+    soru(&["man", "--dir", p(&out.join("man1"))]).ok();
+    for page in [
+        "soru.1",
+        "soru-push.1",
+        "soru-pull.1",
+        "soru-status.1",
+        "soru-doctor.1",
+    ] {
+        let text = std::fs::read_to_string(out.join("man1").join(page))
+            .unwrap_or_else(|e| panic!("{page}: {e}"));
+        assert!(text.starts_with(".ie"), "{page} is roff");
+        assert!(text.contains(&format!("soru {version}")), "{page}");
+    }
+    soru(&["man", "nope"]).exits(2);
+}
+
 /// The layout the spike tests used: a target folder with siblings at every level.
 fn spike_remote() -> (BareRemote, Mirror) {
     let remote = BareRemote::new();
@@ -473,7 +539,30 @@ fn errors_and_exit_codes() {
         &format!("{}@main:out", remote.url),
     ]);
     assert_eq!(run.code, 2);
-    assert!(run.stderr.contains("isn't a folder"), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("missing doesn't exist"),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        run.stderr.contains("hint: check the path"),
+        "{}",
+        run.stderr
+    );
+
+    // A file where a folder should be says so, and what to do.
+    write(&tmp.join("lone.txt"), "x\n");
+    let run = soru(&[
+        "push",
+        p(&tmp.join("lone.txt")),
+        &format!("{}@main:out", remote.url),
+    ]);
+    assert_eq!(run.code, 2);
+    assert!(
+        run.stderr.contains("is a file, not a folder"),
+        "{}",
+        run.stderr
+    );
 
     let run = soru(&["push", p(&tmp.join("out")), "git@github.com:o/r"]);
     assert_eq!(run.code, 2);

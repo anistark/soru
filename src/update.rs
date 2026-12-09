@@ -19,8 +19,37 @@ pub fn available() -> Option<String> {
     check(env!("CARGO_PKG_VERSION"), INDEX)
 }
 
+/// How this build stands against crates.io, for `soru doctor`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standing {
+    /// Nothing newer is published.
+    Newest,
+    /// This stable release is newer.
+    Behind(String),
+    /// The check is turned off, or the index didn't answer.
+    Unknown,
+}
+
+/// Like [`available`], but telling "the newest" from "couldn't tell".
+pub fn standing() -> Standing {
+    let off = std::env::var(OPT_OUT).is_ok_and(|v| !v.is_empty() && v != "0");
+    let index = if off { None } else { read(INDEX) };
+    match index {
+        None => Standing::Unknown,
+        Some(index) => match newer(env!("CARGO_PKG_VERSION"), &index) {
+            Some(latest) => Standing::Behind(latest),
+            None => Standing::Newest,
+        },
+    }
+}
+
 /// The newest stable version in the index at `url`, when it's newer than `current`.
 pub fn check(current: &str, url: &str) -> Option<String> {
+    newer(current, &read(url)?)
+}
+
+/// The index file at `url`, when it answers within two seconds.
+fn read(url: &str) -> Option<String> {
     let client = reqwest::blocking::Client::builder()
         .user_agent(concat!(
             "soru/",
@@ -32,7 +61,7 @@ pub fn check(current: &str, url: &str) -> Option<String> {
         .build()
         .ok()?;
     let response = client.get(url).send().ok()?.error_for_status().ok()?;
-    newer(current, &response.text().ok()?)
+    response.text().ok()
 }
 
 /// The newest stable, not yanked version in an index file, when it's newer than `current`.

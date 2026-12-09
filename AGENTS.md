@@ -9,7 +9,10 @@ soru [--engine git|native] [--json] push [<dir>] [<target>] [-m <msg>] [--author
           [--branch <name>] [--pr] [--sign|--no-sign] [--signoff] [--co-author "Name <email>"]... [-o <opt>]...
 soru pull [<target>] [<dir>] [--merge]
 soru status [<dir>]
+soru doctor [<target> | <dir>]
 soru mcp
+soru completions <shell>
+soru man [<command>] [--dir <dir>]
 ```
 
 Every command works in a throwaway bare repository in the OS temp dir (deleted at the end). It resolves the branch (the one in the target, or the remote's default), then fetches the tip without file contents. If the server ignores filters, soru warns that one snapshot was downloaded. The steps below name the git engine's commands; the native engine does the same through gix (see Engines).
@@ -97,12 +100,26 @@ Every command works in a throwaway bare repository in the OS temp dir (deleted a
 
 Summaries go to stdout (with a web link for GitHub, GitLab and Codeberg). Progress, warnings and errors go to stderr.
 
+### Doctor (`src/doctor.rs`, v0.8)
+
+`soru doctor [<target> | <dir>]` (`soru::doctor`) runs checks in order and stops at the first one the rest depend on. It only reads: every test asserts the remote's tip didn't move.
+
+- **This machine:** `soru` (`update::standing`: newest, behind, or unknown), `git` (failed on the git engine, a warning on native), `engine` (and where the choice came from), `identity`, `signing` (only when `commit.gpgsign` is on), `folder` (a tracked folder's state and unresolved files).
+- **The remote** (a target given, or the folder's saved one): `credentials` (native over HTTPS: `Engine::credential_source`, a name and never the value), `remote` (`default_branch`), `branch` (`branch_tip`), `filters` (`Fetched.filtered`), `path` (`push::look`, so `path-blocked` shows here), `push-access`.
+- **`push-access` is `Engine::can_push`:** the conversation a push opens, ended before anything is sent. git: `git push --dry-run` of the branch's own tip. Native: `wire::can_push` connects to receive-pack and, on a connection that stays open (SSH, a local process), sends a flush so it ends without a hang-up message. It can't see a hook or a branch rule, which only refuse a real push.
+- **The host** (`forge::cli`, `forge::protection`, through `gh api` / `glab api`): `protection` (GitHub: the branch's `protected` flag and its rulesets; GitLab: `protected` and `can_push`; Forgejo isn't asked) and `pull-requests` (the CLI installed and logged in). No CLI means a `note`, not a failure.
+- **Statuses:** `ok`, `warning`, `failed`, `note`. Check names are stable (`--json`). `Report::problem()` is `checks-failed` (exit 1) when anything failed. A password in the address is taken out of every line (`Report::hide`).
+
+### Completions and man pages (`main.rs`)
+
+`soru completions <shell>` (clap_complete) and `soru man [<command>] [--dir <dir>]` (clap_mangen) are made from the clap definition at run time, so they can't drift from `--help`. `man` uses the plain command (no banner, no colours), one page per command named `soru-<command>.1`.
+
 **Help** (`main.rs`, `command()`): clap `STYLES` in ANSI colours, a docs link in `after_help`, and on a terminal (stdout and stderr, `COLUMNS` not under 60) the half-block wordmark replaces the `about` line. `--version` prints the plain `soru <version>` line, then (both streams a terminal, `SORU_NO_UPDATE_CHECK` unset) `update::available()` reads `https://index.crates.io/so/ru/soru` with a 2 s timeout and, for a newer stable release, adds an "Update available" notice with `cargo install soru --locked` on stderr.
 
 ### Automation (v0.6)
 
 - **Library** (`src/lib.rs`): `soru::push(&PushOptions, &mut dyn Ui) -> Result<Pushed>`, `soru::pull(&PullOptions, ..) -> Result<pull::Report>`, `soru::status(&StatusOptions, ..)`. Target and state resolution, argument checks, engine choice (`open_engine`) and pull requests live here. `Pushed::problem()` is a pull request that failed after the push; `pull::Report::problem()` is files left in conflict. `src/main.rs` only parses arguments, renders and prints. Reports derive `Serialize`; that serialization *is* the JSON format.
-- **Error codes** (`exit::Code`): stable kebab-case names, each tied to one exit code (`Code::exit`). `Failure::coded(code, msg)` / `.with_code(code)`; a plain `Failure::new/error/usage` gets the generic code for its exit. Adding a code is fine; renaming or moving one is a breaking change. The README lists them all.
+- **Error codes** (`exit::Code`): stable kebab-case names, each tied to one exit code (`Code::exit`). `Failure::coded(code, msg)` / `.with_code(code)`; a plain `Failure::new/error/usage` gets the generic code for its exit. `Failure::io`, `Failure::scratch` and `Failure::bug` are the three ready-made kinds (a file-system call, soru's temp folder, something soru never expects), each with its own hint. Adding a code is fine; renaming or moving one is a breaking change. The README lists them all.
 - **`--json`** (global): one object on stdout. Success: `{"ok": true, "command", ...report}`; failure: `{"ok": false, "command", "error": Failure::to_json()}`; a `problem()` gives `ok: false` with the report and `error`. clap's own errors become `usage`. Never prompts (`Terminal { interactive: false }`).
 - **`soru mcp`** (`src/mcp.rs`): stdio, one JSON-RPC message per line, nothing else on stdout (the library never prints). Dual-era: 2026-07-28 clients (`server/discover`, `_meta["io.modelcontextprotocol/protocolVersion"]` on each request, `-32022` for an unknown version, `-32602` without `_meta`) and legacy clients (`initialize`, 2025-11-25 and older). Every result has `resultType: "complete"`. Tools `soru_push`, `soru_pull`, `soru_status`; failures are `isError: true` results with the `--json` object in `structuredContent` and as text.
 - **GitHub Action** (`action.yml`, composite): installs with `cargo install soru --locked` + `actions/cache` (or `skip-install`), runs `soru --json push`, outputs `ok`, `status`, `commit`, `pull-request-url`, `error-code`, `result`. Inputs reach the shell only through `env:`. Defaults to the native engine with `SORU_TOKEN`/`GH_TOKEN` from `inputs.token`, and the bot as author and committer. CI runs it (`uses: ./`, dry run) with the build it just tested.
@@ -110,7 +127,7 @@ Summaries go to stdout (with a web link for GitHub, GitLab and Codeberg). Progre
 
 ### Exit codes (`src/exit.rs`)
 
-`0` done, or nothing to do · `1` error (network, git missing, refused deletion, unreadable state, signing failed, pull request not opened, an LFS transfer failed, a pull would write through a symlink, a SHA-256 repository, unexpected) · `2` usage (bad arguments, target, folder, `--author`, no saved target, pull into a non-empty untracked folder or with a different target, `--pr` on an unknown host, an `http://` remote that wants a token, a bad `SORU_ENGINE`) · `3` conflict (changed on both sides, unresolved files, path exists in `add` mode, a path that runs through a file upstream, or a pull left files to resolve) · `4` refused by the host.
+`0` done, or nothing to do · `1` error (network, git missing, refused deletion, unreadable state, signing failed, pull request not opened, an LFS transfer failed, a pull would write through a symlink, a SHA-256 repository, a doctor check failed, unexpected) · `2` usage (bad arguments, target, folder, `--author`, no saved target, pull into a non-empty untracked folder or with a different target, `--pr` on an unknown host, an `http://` remote that wants a token, a bad `SORU_ENGINE`) · `3` conflict (changed on both sides, unresolved files, path exists in `add` mode, a path that runs through a file upstream, or a pull left files to resolve) · `4` refused by the host.
 
 ### Target syntax: `<remote>[@<branch>]:<path>` (`src/target.rs`)
 
@@ -132,13 +149,14 @@ Summaries go to stdout (with a web link for GitHub, GitLab and Codeberg). Progre
 ## Where things are
 
 ```
-src/lib.rs               the library: push/pull/status options and functions, open_engine, pull requests, target resolution
-src/main.rs              CLI (clap): parse, call the library, render text or --json; the terminal Ui
+src/lib.rs               the library: push/pull/status/doctor options and functions, open_engine, pull requests, target resolution
+src/main.rs              CLI (clap): parse, call the library, render text or --json; the terminal Ui; completions and man pages
 src/mcp.rs               soru mcp: the MCP server (both protocol eras, three tools)
 src/push.rs              push: Request, Mode, Ui trait, Report, run(), tracked and untracked; race and real-host tests
 src/pull.rs              pull: first pull, tracked update, --merge
 src/status.rs            status
-src/forge.rs             host detection, web and compare links, pull requests through gh / glab / tea
+src/doctor.rs            doctor: the checks, their report, the remote and host questions
+src/forge.rs             host detection, web and compare links, pull requests and branch rules through gh / glab / tea
 src/case.rs              names that differ only in case: file-system probe and collision grouping
 src/names.rs             names no side touches: `.git/…`, `..`, top-level `.soru/…`
 src/secret.rs            a password in the remote's address: found, hidden in all output
@@ -152,8 +170,8 @@ src/engine/native/wire.rs fetch (ls-refs, filtered fetch) and push (pack writer,
 src/engine/native/auth.rs HTTPS credentials from token variables and host CLIs
 src/update.rs            the update check behind --version (crates.io sparse index, version comparison)
 src/plan.rs              change counts and file lists
-src/output.rs            push, pull and status summaries
-src/exit.rs              Exit codes and Failure (message, details, hint)
+src/output.rs            push, pull, status and doctor summaries
+src/exit.rs              Exit codes, error codes and Failure (message, details, hint; io, scratch, bug)
 src/target.rs            target parser
 tests/cli.rs             end-to-end tests of push against local bare remotes
 tests/sync.rs            end-to-end tests of pull, status and tracked pushes (incl. two people taking turns)
@@ -167,6 +185,8 @@ tests/security.rs        hostile repositories (hand-built trees), a password in 
 tests/failures.rs        failure injection: dropped connections, a login that stopped working, hooks that say no
 tests/hosts.rs           one round trip over a local path, smart HTTP, git daemon and a stand-in ssh
 tests/props.rs           property test: a push changes the path and nothing else (real pushes)
+tests/doctor.rs          soru doctor: a healthy setup, each failure, a fake gh for branch rules, nothing moves
+tests/hints.rs           reads src/: every Failure is built with a hint
 tests/fidelity.rs        v0.5: submodules, file/folder swaps, symlinks, case collisions, SHA-256, .gitattributes, LFS; compared with real git and git-lfs commits
 tests/common/mod.rs      test helpers (hermetic git, bare remotes, mirrors); also the unit tests' `testutil`
 tests/common/bin.rs      running the soru binary (integration tests only)
@@ -179,6 +199,7 @@ docs/src/_data/cli.json  every command, argument and option of the web terminal,
 action.yml               the GitHub Action (composite: install, soru --json push, outputs)
 .github/workflows/ci.yml just check, the Action (dry run) and an MSRV 1.95 build, all on Ubuntu
 .github/workflows/hosts.yml the host matrix, weekly and by hand: `real_host` against GitHub, GitLab, Codeberg and Bitbucket (each skipped until its `SORU_HOST_<HOST>_REMOTE` and `_TOKEN` secrets exist) and a real sshd
+.github/workflows/release.yml on a v<version> tag: `just package` for four targets (macOS arm64 and Intel, Linux musl x86-64 and arm64), then a GitHub Release with the archives, checksums and that version's changelog. By hand: builds only, nothing released
 .github/workflows/docs.yml builds docs/ (type-check, SORU_DOCS_PREFIX=/soru/) and deploys it to Pages on pushes to main that touch it
 ```
 
@@ -191,11 +212,12 @@ Every git call goes through the `Engine` trait, so `push.rs`, `pull.rs` and `sta
 ```sh
 just check                    # what CI runs: fmt --check, clippy -D warnings, tests, then the end-to-end tests on native
 just test conflict            # tests whose name matches a filter
-just test-native conflict     # the end-to-end tests (cli, sync, review, fidelity, json, mcp, security, failures, hosts, props) with SORU_ENGINE=native
+just test-native conflict     # the end-to-end tests (cli, sync, review, fidelity, json, mcp, security, failures, hosts, props, doctor) with SORU_ENGINE=native
 just format                   # format the code
 just soru push --dry-run ./some-dir owner/repo@main:some/path   # soru from source, args passed as is
 just publish --dry-run        # checks, then cargo publish, then just gh-tag; releases happen only this way, by the owner
-just gh-tag                   # tag v<version> and push the tag (run by just publish)
+just gh-tag                   # tag v<version> and push the tag (run by just publish); the tag starts the release workflow
+just package <target>         # the release archive for a target in dist/: binary, completions, man pages
 just docs                     # the docs site with live reload on http://localhost:8080
 just docs-build               # build the docs as the Pages workflow does (type-check included)
 ```
@@ -214,10 +236,10 @@ Planned and finished work lives in `plan/ROADMAP.md`, with the vision in `plan/o
 
 ## Conventions
 
-- Rust edition 2024, MSRV 1.95 (set by gix 0.91). Keep dependencies few, and justify each new one; today there are six: clap, serde, toml, gix (the native engine), reqwest (already in gix's tree; LFS transfers) and serde_json (the LFS batch API). One more for tests only: proptest (property tests; `default-features = false`).
+- Rust edition 2024, MSRV 1.95 (set by gix 0.91). Keep dependencies few, and justify each new one; today there are eight: clap, serde, toml, gix (the native engine), reqwest (already in gix's tree; LFS transfers), serde_json (the LFS batch API), clap_complete and clap_mangen (completions and man pages from the clap definition, owner's choice). One more for tests only: proptest (property tests; `default-features = false`).
 - Clippy clean with `-D warnings`; rustfmt defaults.
 - Unit tests live next to the code in a `#[cfg(test)] mod tests`.
-- Errors are a `Failure` with an exit code, a message, detail lines and a hint saying what to do next.
+- Errors are a `Failure` with an exit code, a message, detail lines and a hint saying what to do next. The hint isn't optional: `tests/hints.rs` reads `src/` and fails on a `Failure` built without one.
 - Output is plain and explicit. Never prompt without a TTY, and every prompt has a flag that skips it (`-y`).
 - `CHANGELOG.md` lists only what a user would notice.
 - Don't commit, push, publish to crates.io or change the version without the owner's go-ahead.
@@ -245,6 +267,8 @@ Planned and finished work lives in `plan/ROADMAP.md`, with the vision in `plan/o
 - **Tests that run git must be hermetic.** Use the helpers in `tests/common/mod.rs`: no global or system config, a fixed identity.
 - **Run the binary,** not only the tests. Try `just soru push --dry-run …` and a real push against a local bare remote, and check the exit code.
 - **Keep the docs true too.** `docs/src/docs/` describes the behaviour for users (and the README summarizes it): a change in behaviour updates the page that covers it. The docs' version comes from `Cargo.toml` and the changelog page from `CHANGELOG.md`.
+- **A new check in `soru doctor`** gets a stable name, a case in `tests/doctor.rs` on both engines, and a row in `docs/src/docs/guides/doctor.md`. Anything it asks the remote must not change it.
+- **The release workflow has to keep matching `[package.metadata.binstall]`** in `Cargo.toml`: the archive is `soru-<target>.tar.gz` with a `soru-<target>/` folder inside, and `cargo binstall` finds it by that name.
 - **A new or changed flag goes in `docs/src/_data/cli.json`.** Its `about` is the line `--help` prints, word for word, and `tests/docs.rs` fails until the two agree. `detail` is the longer explanation (markdown). `outputs` are real output, most specific case first (`when` lists the rows that must be on, `--mode=add` for a value): run the command against a test remote and paste what it prints.
 - **The site's layout:** `layouts/base.njk` (head, top bar, search) is under everything. `page.njk` is for pages without the docs tree (landing, web terminal, 404), `docs.njk` adds the tree and "on this page", `doc.njk` an article. Shared pieces are shortcodes (`{% terminal %}`, `{% window %}`, `{% command %}`, `{% icon %}`) from `docs/lib/`. Styles are one file per part in `src/assets/css/`, scripts one module per part in `src/assets/ts/`.
 - **The landing page is a story in four acts** (`index.njk`), told in exploded views: things drawn as their pieces, lifted apart in depth with CSS 3D (`css/depth.css`), leaning towards the pointer and drifting as you scroll (`ts/depth.ts`). Act one is what soru is: the repository (`partials/stack.njk`: files, folder listings, your folder, a commit) comes apart as you scroll and the wordmark's particles fly into the folder's place (`ts/field.ts`). Act two is the usual way against soru's two engines, a race on three such repositories side by side (`ts/race.ts`): the system git lane lights every folder listing, the built-in lane only the path's. Act three is why now, what a day of runs downloads (`ts/story.ts`). Act four is the proof, each way's download as a shot on an exploded target (`lib/bullseye.ts`). Every number comes from `src/_data/bench.json`, which repeats the benchmarks page: change them together. Text on a tilted piece stands up through `.face`, which undoes the view's turn, so nothing between a `.stack` and a `.face` may flatten 3D (no `opacity`, `overflow` or `filter`). Scroll, pointer and dial input are eased through `ts/motion.ts` (`follower`, `count`) and never applied raw, and pieces change state with colour transitions (see "smoothness" in the CSS). The footer's icons (GitHub and the socials) come from `site.socials`: the top bar has only the version, `cli`, `docs`, search and the theme switch.

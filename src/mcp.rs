@@ -317,6 +317,11 @@ fn call(id: &Value, params: &Value) -> Value {
 }
 
 /// Read tool arguments with clear errors for wrong types.
+/// An argument of the wrong shape: the tool's schema is the place to look.
+fn bad_argument(message: impl Into<String>) -> Failure {
+    Failure::usage(message).with_hint("check the arguments against the tool's input schema")
+}
+
 struct Args<'a>(&'a Value);
 
 impl Args<'_> {
@@ -324,14 +329,14 @@ impl Args<'_> {
         match self.0.get(key) {
             None | Some(Value::Null) => Ok(None),
             Some(Value::String(s)) => Ok(Some(s.clone())),
-            Some(_) => Err(Failure::usage(format!("{key} should be a string"))),
+            Some(_) => Err(bad_argument(format!("{key} should be a string"))),
         }
     }
     fn flag(&self, key: &str) -> crate::Result<Option<bool>> {
         match self.0.get(key) {
             None | Some(Value::Null) => Ok(None),
             Some(Value::Bool(b)) => Ok(Some(*b)),
-            Some(_) => Err(Failure::usage(format!("{key} should be true or false"))),
+            Some(_) => Err(bad_argument(format!("{key} should be true or false"))),
         }
     }
     fn strings(&self, key: &str) -> crate::Result<Vec<String>> {
@@ -342,10 +347,10 @@ impl Args<'_> {
                 .map(|v| {
                     v.as_str()
                         .map(String::from)
-                        .ok_or_else(|| Failure::usage(format!("{key} should be a list of strings")))
+                        .ok_or_else(|| bad_argument(format!("{key} should be a list of strings")))
                 })
                 .collect(),
-            Some(_) => Err(Failure::usage(format!("{key} should be a list of strings"))),
+            Some(_) => Err(bad_argument(format!("{key} should be a list of strings"))),
         }
     }
     fn target(&self) -> crate::Result<Option<Target>> {
@@ -356,6 +361,7 @@ impl Args<'_> {
                         crate::Code::InvalidTarget,
                         format!("invalid target `{t}`: {e}"),
                     )
+                    .with_hint(crate::target::EXAMPLE)
                 })
             })
             .transpose()
@@ -365,7 +371,7 @@ impl Args<'_> {
             None => Ok(None),
             Some("git") => Ok(Some(EngineKind::Git)),
             Some("native") => Ok(Some(EngineKind::Native)),
-            Some(other) => Err(Failure::usage(format!(
+            Some(other) => Err(bad_argument(format!(
                 "engine is `{other}`, but it can only be `git` or `native`"
             ))),
         }
@@ -374,7 +380,8 @@ impl Args<'_> {
         if let Some(object) = self.0.as_object()
             && let Some(unknown) = object.keys().find(|k| !keys.contains(&k.as_str()))
         {
-            return Err(Failure::usage(format!("unknown argument `{unknown}`")));
+            return Err(Failure::usage(format!("unknown argument `{unknown}`"))
+                .with_hint(format!("this tool takes: {}", keys.join(", "))));
         }
         Ok(())
     }
@@ -400,7 +407,7 @@ fn push(args: &Value) -> crate::Result<Outcome> {
     ])?;
     let dir = a
         .string("dir")?
-        .ok_or_else(|| Failure::usage("dir is required"))?;
+        .ok_or_else(|| bad_argument("dir is required"))?;
     let mut options = PushOptions::new(dir);
     options.target = a.target()?;
     options.mode = match a.string("mode")?.as_deref() {
@@ -408,7 +415,7 @@ fn push(args: &Value) -> crate::Result<Outcome> {
         Some("overlay") => Mode::Overlay,
         Some("add") => Mode::Add,
         Some(other) => {
-            return Err(Failure::usage(format!(
+            return Err(bad_argument(format!(
                 "mode is `{other}`, but it can only be replace, overlay or add"
             )));
         }
@@ -466,7 +473,7 @@ fn status(args: &Value) -> crate::Result<Outcome> {
     a.known(&["dir", "engine"])?;
     let dir = a
         .string("dir")?
-        .ok_or_else(|| Failure::usage("dir is required"))?;
+        .ok_or_else(|| bad_argument("dir is required"))?;
     let options = StatusOptions {
         dir: PathBuf::from(dir),
         engine: a.engine()?,

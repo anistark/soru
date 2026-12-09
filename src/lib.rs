@@ -22,6 +22,7 @@
 //! `yes: true`.
 
 mod case;
+pub mod doctor;
 pub mod engine;
 pub mod exit;
 pub mod forge;
@@ -74,7 +75,8 @@ impl EngineKind {
             "native" => Ok(Some(Self::Native)),
             other => Err(Failure::usage(format!(
                 "SORU_ENGINE is `{other}`, but it can only be `git` or `native`"
-            ))),
+            ))
+            .with_hint("set it to one of the two, or unset it and pass --engine")),
         }
     }
 }
@@ -218,6 +220,9 @@ pub fn push(opts: &PushOptions, ui: &mut dyn Ui) -> Result<Pushed> {
         if !is_name_and_email(who) {
             return Err(Failure::usage(format!(
                 "{flag} `{who}` should look like \"Name <email>\""
+            ))
+            .with_hint(format!(
+                "for example: {flag} \"Ada Lovelace <ada@example.com>\""
             )));
         }
     }
@@ -440,11 +445,67 @@ pub fn status(opts: &StatusOptions, ui: &mut dyn Ui) -> Result<status::Report> {
     })
 }
 
+/// What [`doctor()`] checks.
+#[derive(Clone, Debug, Default)]
+pub struct DoctorOptions {
+    /// A target to check. `None` uses `dir`'s saved one.
+    pub target: Option<Target>,
+    /// A tracked folder to check, with its saved target. `None` is the current folder when
+    /// it's tracked. Not looked at when `target` is given.
+    pub dir: Option<PathBuf>,
+    /// `None`: `SORU_ENGINE`, else git.
+    pub engine: Option<EngineKind>,
+}
+
+/// Check what a push depends on: git, the engine, who commits, and (with a target, or in a
+/// tracked folder) the remote, the branch, the path, push access and the host's rules. Changes
+/// nothing. A check that failed is in the report: see [`doctor::Report::problem`].
+pub fn doctor(opts: &DoctorOptions, ui: &mut dyn Ui) -> Result<doctor::Report> {
+    let (engine, chosen_by) = match opts.engine {
+        Some(kind) => (kind, "as asked"),
+        None => match EngineKind::from_env()? {
+            Some(kind) => (kind, "from SORU_ENGINE"),
+            None => (EngineKind::Git, "the default"),
+        },
+    };
+    let (dir, target) = match (&opts.target, &opts.dir) {
+        (Some(target), _) => (None, Some(target.clone())),
+        (None, Some(dir)) if !dir.is_dir() => return Err(not_a_folder(dir)),
+        (None, Some(dir)) => {
+            let saved = state::load_config(dir)?.map(|c| c.target());
+            (Some(dir.clone()), saved)
+        }
+        (None, None) => match state::load_config(Path::new("."))? {
+            Some(config) => (Some(PathBuf::from(".")), Some(config.target())),
+            None => (None, None),
+        },
+    };
+    let secret = target.as_ref().and_then(|t| secret::Secret::of(&t.remote));
+    let mut ui = secret::Hush::new(ui, secret.as_ref());
+    let request = doctor::Request {
+        dir: dir.as_deref(),
+        target: target.as_ref(),
+        engine,
+        chosen_by,
+    };
+    let mut report = doctor::run(&request, &mut ui);
+    if let Some(secret) = &secret {
+        report.hide(secret);
+    }
+    Ok(report)
+}
+
 fn not_a_folder(dir: &Path) -> Failure {
-    Failure::coded(
-        Code::NotAFolder,
-        format!("{} isn't a folder", dir.display()),
-    )
+    if dir.exists() {
+        Failure::coded(
+            Code::NotAFolder,
+            format!("{} is a file, not a folder", dir.display()),
+        )
+        .with_hint("soru works on folders: put the file in one, and give that")
+    } else {
+        Failure::coded(Code::NotAFolder, format!("{} doesn't exist", dir.display()))
+            .with_hint("check the path; a relative one starts from the folder you're in")
+    }
 }
 
 /// Where a command goes, and the folder's state for it.

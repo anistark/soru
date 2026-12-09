@@ -43,7 +43,8 @@ export function cli(): void {
       const value = $('.chip[aria-pressed="true"]', row)?.dataset.value ?? toggle.dataset.value;
       on.add(row.dataset.id!);
       if (value) on.add(`${row.dataset.id}=${value}`);
-      words.push(value ? `${toggle.dataset.text} ${value}` : toggle.dataset.text!);
+      // An option and its value, a value picked for an argument, or the argument itself.
+      words.push([toggle.dataset.text, value].filter(Boolean).join(" "));
     }
     line.textContent = words.join(" ");
 

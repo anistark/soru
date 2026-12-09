@@ -41,6 +41,7 @@ order: 3
 | `symlink` | A pull would write through a symlink |
 | `sha256-unsupported` | The repository uses SHA-256 object ids |
 | `unsupported-server` | The server lacks something the native engine needs (protocol v2) |
+| `checks-failed` | [`soru doctor`](/docs/guides/doctor/) found something a push would fail on |
 
 ### Exit 2
 
@@ -72,3 +73,16 @@ order: 3
 | `refused` | The host refused the push |
 | `auth` | The host refused the credentials, or there were none |
 | `protected-branch` | The branch is protected: push with `--pr` instead |
+
+## Every error says what to do next
+
+An error is one line saying what happened, the lines git or the host sent back, and a `hint:` line with the next step. In `--json` those are `message`, `details` and `hint`.
+
+```console
+$ soru push ./site anistark/docs@main:README.md/site
+soru: fetching main from https://github.com/anistark/docs.git
+soru: README.md is a file upstream, so README.md/site can't be made without deleting it
+hint: push to a path that doesn't go through README.md, or remove README.md upstream first
+```
+
+When the reason isn't clear from one error, [`soru doctor`](/docs/guides/doctor/) checks the whole setup and lists everything that's in the way.

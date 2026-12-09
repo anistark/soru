@@ -21,6 +21,14 @@ The path `soru` in the repository now holds exactly your folder: one new commit 
 
 ## Look before you push
 
+`soru doctor` checks the setup without touching anything: git, who commits, whether the repository answers and whether your login may push to it.
+
+```console
+$ soru doctor anistark/docs:soru
+```
+
+And a dry run shows what a push would change:
+
 ```console
 $ soru push --dry-run ./site anistark/docs:soru
 soru: dry run, nothing pushed. Pushing would change main:soru (tip 1dcc2abe268f):
@@ -55,5 +63,6 @@ Two people (or a person and a CI job) can push to the same path. soru sends only
 ## Next
 
 - [Push](/docs/guides/push/): modes, messages, authors, deletions
+- [doctor](/docs/guides/doctor/): what to run when something is off
 - [Review flows](/docs/guides/review/): push to a branch and open a pull request
 - [Automation](/docs/automation/json/): `--json`, the GitHub Action, the MCP server

@@ -6,6 +6,8 @@ export type Choice = { value: string; about: string };
 export type Param = {
   /** An argument's name (`DIR`). */
   name?: string;
+  /** An argument the command can't run without (`<SHELL>`, not `[DIR]`). */
+  required?: boolean;
   /** An option's long and short flags (`--message`, `-m`). */
   long?: string;
   short?: string;
@@ -43,8 +45,10 @@ export type Row = Param & { id: string; kind: "arg" | "option"; group: string; l
 
 const id = (p: Param) => p.long ?? p.name!;
 
+const arg = (p: Param) => (p.required ? `<${p.name}>` : `[${p.name}]`);
+
 const label = (p: Param) =>
-  p.name ? `[${p.name}]` : `${p.short ? `${p.short}, ` : ""}${p.long}${p.value ? ` <${p.value}>` : ""}`;
+  p.name ? arg(p) : `${p.short ? `${p.short}, ` : ""}${p.long}${p.value ? ` <${p.value}>` : ""}`;
 
 const row = (kind: Row["kind"], group: string) => (p: Param): Row => ({ ...p, id: id(p), kind, group, label: label(p) });
 
@@ -62,7 +66,7 @@ export function rows(cmd: Command, cli: Cli): Row[] {
 export const invocation = (cmd: Command) => (cmd.root ? "soru" : `soru ${cmd.name}`);
 
 export function usage(cmd: Command): string {
-  const args = (cmd.args ?? []).map((a) => ` [${a.name}]`).join("");
+  const args = (cmd.args ?? []).map((a) => ` ${arg(a)}`).join("");
   return `${invocation(cmd)} [OPTIONS]${cmd.root ? " <COMMAND>" : args}`;
 }
 
@@ -70,12 +74,16 @@ export function usage(cmd: Command): string {
 export function help(cmd: Command, cli: Cli): string {
   const entry = (p: Param) => {
     const lines = [`${p.short ? `  ${p.short}, ` : p.name ? "  " : "      "}${label(p).replace(/^-\w, /, "")}`, `          ${p.about}`];
-    if (p.choices) {
+    const described = p.choices?.some((c) => c.about);
+    if (p.choices && described) {
       const width = Math.max(...p.choices.map((c) => c.value.length)) + 1;
       lines.push("", "          Possible values:");
       for (const c of p.choices) lines.push(`          - ${`${c.value}:`.padEnd(width)} ${c.about}`);
+    } else if (p.choices) {
+      // Values with nothing to say about them go on one line, as clap prints them.
+      lines.push("", `          [possible values: ${p.choices.map((c) => c.value).join(", ")}]`);
     }
-    if (p.choices && p.default) lines.push("", `          [default: ${p.default}]`);
+    if (described && p.default) lines.push("", `          [default: ${p.default}]`);
     return lines.join("\n");
   };
   const out = [cmd.about, "", `Usage: ${usage(cmd)}`];

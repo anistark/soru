@@ -55,14 +55,25 @@ pub struct Native {
     checkouts: u32,
 }
 
+/// For answers the built-in engine can't make sense of.
+const TRY_GIT: &str = "try it with your own git (--engine git); if only the built-in engine \
+    fails, please report it at https://github.com/anistark/soru/issues";
+
 /// A gix error as a [`Failure`]: "couldn't <what>", with the error's causes as details.
 fn fail<E: std::error::Error>(what: &str) -> impl FnOnce(E) -> Failure + '_ {
-    move |e| Failure::error(format!("couldn't {what}")).with_details(wire::chain(&e))
+    move |e| {
+        Failure::error(format!("couldn't {what}"))
+            .with_details(wire::chain(&e))
+            .with_hint(
+                "the reasons are above; if they don't settle it, your own git does the same \
+                 job: --engine git",
+            )
+    }
 }
 
 fn id(oid: &Oid) -> Result<ObjectId> {
     ObjectId::from_hex(oid.as_str().as_bytes())
-        .map_err(|_| Failure::error(format!("`{oid}` isn't an object id")))
+        .map_err(|_| Failure::bug(format!("`{oid}` isn't an object id")))
 }
 
 fn hex(id: ObjectId) -> Oid {
@@ -86,7 +97,7 @@ fn entry_kind(mode: &str) -> Result<EntryKind> {
         "100755" => EntryKind::BlobExecutable,
         "120000" => EntryKind::Link,
         "160000" => EntryKind::Commit,
-        _ => return Err(Failure::error(format!("unknown file mode {mode}"))),
+        _ => return Err(Failure::bug(format!("unknown file mode {mode}"))),
     })
 }
 
@@ -202,7 +213,7 @@ impl Native {
                     .map_err(fail("read a commit"))?;
                 Ok(commit.tree_id().map_err(fail("read a commit"))?.detach())
             }
-            other => Err(Failure::error(format!(
+            other => Err(Failure::bug(format!(
                 "{treeish} is a {other}, not a commit or tree"
             ))),
         }
@@ -266,6 +277,7 @@ impl Native {
                 self.remote,
                 root.to_hex_with_len(12)
             ))
+            .with_hint(TRY_GIT)
         })
     }
 
@@ -305,7 +317,7 @@ impl Native {
                 created.insert(oid);
                 Ok(oid)
             })
-            .map_err(|e: String| Failure::error(format!("couldn't write a tree: {e}")))
+            .map_err(|e: String| Failure::scratch("write a tree", &e))
     }
 
     /// The folder's `.soruignore`, plus `/.soru/`, as the scratch repository's excludes.
@@ -314,12 +326,12 @@ impl Native {
         match fs::read_to_string(dir.join(".soruignore")) {
             Ok(text) => excludes.push_str(&text),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(Failure::error(format!("couldn't read .soruignore: {e}"))),
+            Err(e) => return Err(Failure::io("read", dir.join(".soruignore"), &e)),
         }
         let info = self.git_dir.join("info");
         fs::create_dir_all(&info)
             .and_then(|()| fs::write(info.join("exclude"), excludes))
-            .map_err(|e| Failure::error(format!("couldn't set up excludes: {e}")))
+            .map_err(|e| Failure::scratch("set up excludes", &e))
     }
 
     /// The scratch repository with `dir` as its work tree, for gix's ignore and attribute rules.
@@ -455,9 +467,10 @@ impl Engine for Native {
     fn branch_tip(&mut self, branch: &str) -> Result<Option<Fetched>> {
         let refname = format!("refs/heads/{branch}");
         if gix::validate::reference::name(refname.as_bytes().as_bstr()).is_err() {
-            return Err(Failure::usage(format!(
-                "`{branch}` isn't a valid branch name"
-            )));
+            return Err(
+                Failure::usage(format!("`{branch}` isn't a valid branch name"))
+                    .with_hint(crate::target::BRANCH_RULES),
+            );
         }
         if !self.listed.insert(refname.clone()) {
             self.upload = None;
@@ -489,8 +502,7 @@ impl Engine for Native {
     }
 
     fn write_dir(&mut self, dir: &Path, seed: Option<&Oid>) -> Result<DirTree> {
-        let dir = fs::canonicalize(dir)
-            .map_err(|e| Failure::error(format!("couldn't open {}: {e}", dir.display())))?;
+        let dir = fs::canonicalize(dir).map_err(|e| Failure::io("open", dir, &e))?;
         let repo = self.with_worktree(&dir)?;
         let index = gix::index::State::new(SHA1);
         let options = repo
@@ -547,7 +559,7 @@ impl Engine for Native {
         let mut updates = Vec::with_capacity(files.len());
         for (path, is_link) in files {
             let full = dir.join(&path);
-            let read = |e: std::io::Error| Failure::error(format!("couldn't read {path}: {e}"));
+            let read = |e: std::io::Error| Failure::io("read", &full, &e);
             let (kind, data) = if is_link {
                 let target = fs::read_link(&full).map_err(read)?;
                 let target = gix::path::into_bstr(target)
@@ -695,7 +707,7 @@ impl Engine for Native {
         let expected = match self.tips.get(branch) {
             Some(tip) => *tip,
             None => {
-                return Err(Failure::error(format!(
+                return Err(Failure::bug(format!(
                     "soru didn't fetch `{branch}` before pushing to it"
                 )));
             }
@@ -806,8 +818,7 @@ impl Engine for Native {
             .scratch
             .path
             .join(format!("checkout-{}", self.checkouts));
-        fs::create_dir_all(&dest)
-            .map_err(|e| Failure::error(format!("couldn't create a scratch folder: {e}")))?;
+        fs::create_dir_all(&dest).map_err(|e| Failure::scratch("create a scratch folder", &e))?;
         // .gitattributes first, as stored: they decide how the other files are written.
         let is_attributes = |p: &str| p.rsplit('/').next() == Some(".gitattributes");
         let (attributes, rest): (Vec<_>, Vec<_>) = files
@@ -820,7 +831,7 @@ impl Engine for Native {
                 .find_object(id(&entry.oid)?)
                 .map_err(fail("read a downloaded file"))?;
             write_file(&dest.join(path), &entry.mode, &blob.data)
-                .map_err(|e| Failure::error(format!("couldn't write {path}: {e}")))?;
+                .map_err(|e| Failure::scratch(&format!("write {path}"), &e))?;
         }
         let repo = self.with_worktree(&dest)?;
         let mut filters = Filters::new(&repo)?;
@@ -834,7 +845,7 @@ impl Engine for Native {
                 filters.for_worktree(&repo, path, &blob.data)?
             };
             write_file(&dest.join(path), &entry.mode, &data)
-                .map_err(|e| Failure::error(format!("couldn't write {path}: {e}")))?;
+                .map_err(|e| Failure::scratch(&format!("write {path}"), &e))?;
         }
         Ok(dest)
     }
@@ -849,8 +860,7 @@ impl Engine for Native {
         if paths.is_empty() {
             return Ok(Vec::new());
         }
-        let dir = fs::canonicalize(dir)
-            .map_err(|e| Failure::error(format!("couldn't open {}: {e}", dir.display())))?;
+        let dir = fs::canonicalize(dir).map_err(|e| Failure::io("open", dir, &e))?;
         let repo = self.with_worktree(&dir)?;
         self.lfs_in(&repo, paths)
     }
@@ -859,12 +869,19 @@ impl Engine for Native {
         Ok(auth::credentials_for(url))
     }
 
+    fn can_push(&mut self, _tip: &Oid, _branch: &str) -> Result<()> {
+        wire::can_push(&self.remote)
+    }
+
+    fn credential_source(&mut self) -> Option<String> {
+        auth::source(&self.remote)
+    }
+
     fn ignored(&mut self, dir: &Path, paths: &[String]) -> Result<Vec<String>> {
         if paths.is_empty() || !dir.join(".soruignore").exists() {
             return Ok(Vec::new());
         }
-        let dir = fs::canonicalize(dir)
-            .map_err(|e| Failure::error(format!("couldn't open {}: {e}", dir.display())))?;
+        let dir = fs::canonicalize(dir).map_err(|e| Failure::io("open", dir, &e))?;
         let repo = self.with_worktree(&dir)?;
         let index = gix::index::State::new(SHA1);
         let mut excludes = repo
@@ -978,8 +995,9 @@ impl Filters {
             }
             ToWorktreeOutcome::Process(MaybeDelayed::Delayed(_)) => {
                 return Err(Failure::error(format!(
-                    "a filter driver delayed {path}, which soru doesn't support"
-                )));
+                    "a filter driver delayed {path}, which the built-in engine doesn't support"
+                ))
+                .with_hint("use your own git, which waits for the driver: --engine git"));
             }
         })
     }

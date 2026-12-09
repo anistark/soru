@@ -34,6 +34,14 @@ pub enum TargetError {
     BadHost(String),
 }
 
+/// What a target looks like, for hints.
+pub const EXAMPLE: &str = "a target is <remote>[@<branch>]:<path>, for example \
+    anistark/soru@main:docs or git@github.com:anistark/soru.git:docs";
+
+/// What a branch name can't be, for hints.
+pub const BRANCH_RULES: &str = "a branch name has no spaces, `..`, `~`, `^`, `:`, `?`, `*`, `[` \
+    or `\\`, doesn't start with `-` or `/`, and doesn't end with `/`, `.` or `.lock`";
+
 impl fmt::Display for TargetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

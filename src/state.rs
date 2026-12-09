@@ -154,10 +154,7 @@ fn read(path: &Path) -> Result<Option<String>> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(Failure::error(format!(
-            "couldn't read {}: {e}",
-            path.display()
-        ))),
+        Err(e) => Err(Failure::io("read", path, &e)),
     }
 }
 
@@ -219,14 +216,13 @@ fn write(path: &Path, text: &str, private: bool) -> Result<()> {
         .open(&tmp)
         .and_then(|mut file| file.write_all(text.as_bytes()))
         .and_then(|()| fs::rename(&tmp, path))
-        .map_err(|e| Failure::error(format!("couldn't write {}: {e}", path.display())))
+        .map_err(|e| Failure::io("write", path, &e))
 }
 
 /// Save config and state. Also keeps `.soru/` out of any git repository the folder sits in.
 pub fn save(folder: &Path, config: &Config, state: &State) -> Result<()> {
     let dir = dir_of(folder);
-    fs::create_dir_all(&dir)
-        .map_err(|e| Failure::error(format!("couldn't create {}: {e}", dir.display())))?;
+    fs::create_dir_all(&dir).map_err(|e| Failure::io("create", &dir, &e))?;
     let header = "# soru's record of this folder. Machine-written: edit config.toml, not this.\n";
     let config_text = toml::to_string(config).expect("config serializes");
     let state_text = toml::to_string(state).expect("state serializes");

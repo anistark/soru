@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::builder::styling::{AnsiColor, Style, Styles};
-use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueHint};
+use clap_complete::Shell;
 
 use soru::{Code, EngineKind, Exit, Failure, Mode, Result, Target, Ui, output, target};
 
@@ -36,17 +37,25 @@ enum Command {
     Pull(PullArgs),
     /// Show what a push would send, what a pull would bring, and what conflicts
     Status(StatusArgs),
+    /// Check what a push needs: git, who commits, the remote, push access and branch rules
+    Doctor(DoctorArgs),
     /// Serve the push, pull and status tools over MCP (stdio), for AI agents
     Mcp,
+    /// Print a completion script for your shell
+    Completions(CompletionsArgs),
+    /// Print the man page, or write every page into a folder
+    Man(ManArgs),
 }
 
 #[derive(Args)]
 struct PushArgs {
     /// Local folder to push [default: the current folder]
+    #[arg(value_hint = ValueHint::DirPath)]
     dir: Option<String>,
 
     /// Where it goes: <remote>[@<branch>]:<path>, e.g. anistark/soru@main:docs [default: the
     /// folder's saved target]
+    #[arg(value_hint = ValueHint::Other)]
     target: Option<String>,
 
     /// Commit message [default: "soru: update <path>"]
@@ -102,10 +111,12 @@ struct PushArgs {
 #[derive(Args)]
 struct PullArgs {
     /// Where from: <remote>[@<branch>]:<path> [default: the folder's saved target]
+    #[arg(value_hint = ValueHint::Other)]
     target: Option<String>,
 
     /// Folder to pull into [default: the path's last segment, or the current folder when it's
     /// tracked]
+    #[arg(value_hint = ValueHint::DirPath)]
     dir: Option<String>,
 
     /// Merge files changed on both sides (conflict markers for text, `.soru/theirs/` for binary)
@@ -116,6 +127,32 @@ struct PullArgs {
 #[derive(Args)]
 struct StatusArgs {
     /// Folder to check [default: the current folder]
+    #[arg(value_hint = ValueHint::DirPath)]
+    dir: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct DoctorArgs {
+    /// What to check the remote of: a target <remote>[@<branch>]:<path>, or a tracked folder
+    /// [default: the current folder, when it's tracked]
+    target: Option<String>,
+}
+
+#[derive(Args)]
+struct CompletionsArgs {
+    /// The shell to write completions for
+    #[arg(value_enum)]
+    shell: Shell,
+}
+
+#[derive(Args)]
+struct ManArgs {
+    /// The command whose page to print [default: soru itself]
+    #[arg(value_parser = ["push", "pull", "status", "doctor", "mcp", "completions", "man"])]
+    command: Option<String>,
+
+    /// Write every page (soru.1, soru-push.1, ...) into this folder instead of printing one
+    #[arg(long, value_name = "DIR", value_hint = ValueHint::DirPath, conflicts_with = "command")]
     dir: Option<PathBuf>,
 }
 
@@ -145,6 +182,20 @@ fn main() -> ExitCode {
             }
         };
     }
+    let printed = match &cli.command {
+        Command::Completions(args) => Some(completions(args.shell)),
+        Command::Man(args) => Some(man(args)),
+        _ => None,
+    };
+    if let Some(printed) = printed {
+        return match printed {
+            Ok(()) => Exit::Ok.into(),
+            Err(e) => {
+                eprintln!("soru: couldn't write it: {e}");
+                Exit::Error.into()
+            }
+        };
+    }
     let mut ui = Terminal {
         interactive: !cli.json,
     };
@@ -152,7 +203,8 @@ fn main() -> ExitCode {
         Command::Push(args) => ("push", push(args, cli.engine, &mut ui)),
         Command::Pull(args) => ("pull", pull(args, cli.engine, &mut ui)),
         Command::Status(args) => ("status", status(args, cli.engine, &mut ui)),
-        Command::Mcp => unreachable!("served above"),
+        Command::Doctor(args) => ("doctor", doctor(args, cli.engine, &mut ui)),
+        Command::Mcp | Command::Completions(_) | Command::Man(_) => unreachable!("done above"),
     };
     match result {
         Ok(done) => {
@@ -310,6 +362,7 @@ fn to_json<T: serde::Serialize>(value: &T) -> serde_json::Value {
 fn parse_target(text: &str) -> Result<Target> {
     text.parse().map_err(|e: target::TargetError| {
         Failure::coded(Code::InvalidTarget, format!("invalid target `{text}`: {e}"))
+            .with_hint(target::EXAMPLE)
     })
 }
 
@@ -426,6 +479,53 @@ fn status(args: &StatusArgs, engine: Option<EngineKind>, ui: &mut Terminal) -> R
         json: to_json(&report),
         problem: None,
     })
+}
+
+fn doctor(args: &DoctorArgs, engine: Option<EngineKind>, ui: &mut Terminal) -> Result<Done> {
+    let (dir, target) = split_args(args.target.as_deref(), None, false)?;
+    let options = soru::DoctorOptions {
+        target,
+        dir: dir.map(PathBuf::from),
+        engine,
+    };
+    let report = soru::doctor(&options, ui)?;
+    Ok(Done {
+        text: output::render_doctor(&report),
+        json: to_json(&report),
+        problem: report.problem(),
+    })
+}
+
+/// A completion script for `shell`, on stdout.
+fn completions(shell: Shell) -> io::Result<()> {
+    let mut script = Vec::new();
+    clap_complete::generate(shell, &mut Cli::command(), "soru", &mut script);
+    io::stdout().lock().write_all(&script)
+}
+
+/// One man page on stdout, or all of them as files in `--dir`.
+fn man(args: &ManArgs) -> io::Result<()> {
+    let mut root = Cli::command().disable_help_subcommand(true);
+    root.build();
+    let page = |command: &clap::Command| {
+        clap_mangen::Man::new(command.clone())
+            .source(concat!("soru ", env!("CARGO_PKG_VERSION")))
+            .manual("soru")
+    };
+    let Some(dir) = &args.dir else {
+        let command = match &args.command {
+            Some(name) => root.find_subcommand(name).expect("a name clap accepted"),
+            None => &root,
+        };
+        let mut roff = Vec::new();
+        page(command).render(&mut roff)?;
+        return io::stdout().lock().write_all(&roff);
+    };
+    std::fs::create_dir_all(dir)?;
+    for command in std::iter::once(&root).chain(root.get_subcommands()) {
+        page(command).generate_to(dir)?;
+    }
+    Ok(())
 }
 
 /// Messages on stderr; questions only when asked to be interactive (not `--json`) and stdin

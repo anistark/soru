@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use crate::engine::{Change, Kind};
 use crate::plan::{self, Counts};
 use crate::push::{Report, Status};
-use crate::{pull, status};
+use crate::{doctor, pull, status};
 
 /// The summary for stdout.
 pub fn render(report: &Report) -> String {
@@ -223,6 +223,81 @@ pub fn render_pull_request(pr: &crate::PullRequest) -> String {
         }
         crate::PrOutcome::Failed(_) => String::new(),
     }
+}
+
+/// The list `soru doctor` prints.
+pub fn render_doctor(r: &doctor::Report) -> String {
+    let mut out = String::new();
+    match (&r.remote, &r.path) {
+        (Some(remote), Some(path)) => {
+            let branch = r
+                .branch
+                .as_ref()
+                .map(|b| format!("@{b}"))
+                .unwrap_or_default();
+            let _ = writeln!(out, "soru: checked {remote}{branch}:{path}");
+        }
+        _ => {
+            let _ = writeln!(
+                out,
+                "soru: checked this machine (no target to check a remote)"
+            );
+        }
+    }
+    let width = r.checks.iter().map(|c| c.name.len()).max().unwrap_or(0);
+    for check in &r.checks {
+        let label = match check.status {
+            doctor::Status::Ok => "ok",
+            doctor::Status::Warning => "warn",
+            doctor::Status::Failed => "fail",
+            doctor::Status::Note => "note",
+        };
+        let name = check.name.replace('-', " ");
+        let _ = writeln!(out, "  {label:<4}  {name:<width$}  {}", check.found);
+        let indent = " ".repeat(width + 10);
+        for line in &check.details {
+            let _ = writeln!(out, "{indent}{line}");
+        }
+        if let Some(hint) = &check.hint {
+            let _ = writeln!(out, "{indent}hint: {hint}");
+        }
+    }
+    let count = |n: usize, one: &str, many: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {many}")),
+    };
+    let off: Vec<String> = [
+        count(
+            r.count(doctor::Status::Failed),
+            "check failed",
+            "checks failed",
+        ),
+        count(r.count(doctor::Status::Warning), "warning", "warnings"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if off.is_empty() {
+        let _ = writeln!(
+            out,
+            "  {}",
+            if r.remote.is_some() {
+                "nothing stands in the way of a push"
+            } else {
+                "nothing wrong on this machine"
+            }
+        );
+    } else {
+        let _ = writeln!(out, "  {}", off.join(", "));
+    }
+    if r.remote.is_none() {
+        let _ = writeln!(
+            out,
+            "  to check a remote too: soru doctor <remote>[@<branch>]:<path>"
+        );
+    }
+    out
 }
 
 #[cfg(test)]
