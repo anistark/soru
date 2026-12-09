@@ -72,6 +72,12 @@ pub trait Ui {
     fn warn(&mut self, message: &str);
     /// Ask a yes/no question. `None` when there's nobody to ask (no TTY).
     fn confirm(&mut self, question: &str) -> Option<bool>;
+    /// Whether someone is there to answer the questions git asks itself, a login above all
+    /// (git asks on the terminal, not through [`Ui::confirm`]). No by default, so `--json`,
+    /// MCP and the library never stop on one: a login that isn't saved fails instead.
+    fn interactive(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]

@@ -567,6 +567,19 @@ impl Engine for GitCli {
         }
     }
 
+    fn never_prompt(&mut self) {
+        // git asks through an askpass program (GIT_ASKPASS, then core.askPass, then
+        // SSH_ASKPASS) before the terminal. An empty GIT_ASKPASS skips all three, and
+        // GIT_TERMINAL_PROMPT=0 the terminal. Git Credential Manager has its own switch.
+        for (key, value) in [
+            ("GIT_TERMINAL_PROMPT", "0"),
+            ("GIT_ASKPASS", ""),
+            ("GCM_INTERACTIVE", "never"),
+        ] {
+            self.extra_env.push((key.into(), value.into()));
+        }
+    }
+
     fn can_push(&mut self, tip: &Oid, branch: &str) -> Result<()> {
         // A dry run of pushing the branch's own tip: git talks to the host's receiving side,
         // which turns away a login that can't push, and sends nothing.

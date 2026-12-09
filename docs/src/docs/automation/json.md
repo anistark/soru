@@ -7,7 +7,7 @@ order: 1
 
 ## --json
 
-`--json` works with `push`, `pull`, `status` and `doctor`. soru prints one JSON object on stdout, for success and failure alike, and never asks a question. Progress stays on stderr.
+`--json` works with `push`, `pull`, `status` and `doctor`. soru prints one JSON object on stdout, for success and failure alike, and never asks a question. That includes git's: a host that wants a login you haven't saved gives the code `auth` instead of a username prompt. Progress stays on stderr.
 
 ```console
 $ soru --json push ./site anistark/soru@main:docs

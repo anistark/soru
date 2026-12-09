@@ -334,6 +334,10 @@ pub trait Engine {
     fn credential_source(&mut self) -> Option<String> {
         None
     }
+    /// Never stop to ask for a login: use what's saved, or fail. For `soru doctor` (it checks
+    /// whether a saved login works) and whenever the [`crate::Ui`] has nobody to answer
+    /// (`--json`, MCP, the library). The native engine never asks.
+    fn never_prompt(&mut self) {}
 }
 
 /// Lets the CLI pick an engine at run time.
@@ -397,6 +401,9 @@ impl Engine for Box<dyn Engine> {
     }
     fn credential_source(&mut self) -> Option<String> {
         (**self).credential_source()
+    }
+    fn never_prompt(&mut self) {
+        (**self).never_prompt()
     }
 }
 

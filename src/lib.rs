@@ -96,6 +96,16 @@ pub fn open_engine(kind: Option<EngineKind>, remote: &str) -> Result<Box<dyn Eng
     })
 }
 
+/// [`open_engine`] for a command: when nobody can answer (`ui` isn't interactive), git
+/// mustn't stop to ask for a login.
+fn engine_for(kind: Option<EngineKind>, remote: &str, ui: &dyn Ui) -> Result<Box<dyn Engine>> {
+    let mut engine = open_engine(kind, remote)?;
+    if !ui.interactive() {
+        engine.never_prompt();
+    }
+    Ok(engine)
+}
+
 /// What [`push()`] does. Start from [`PushOptions::new`].
 #[derive(Clone, Debug)]
 pub struct PushOptions {
@@ -260,7 +270,7 @@ pub fn push(opts: &PushOptions, ui: &mut dyn Ui) -> Result<Pushed> {
     let secret = secret::Secret::of(&target.remote);
     let mut ui = secret::Hush::new(ui, secret.as_ref());
     let pushed = (|| {
-        let mut engine = open_engine(opts.engine, &target.remote)?;
+        let mut engine = engine_for(opts.engine, &target.remote, &ui)?;
         let request = push::Request {
             dir,
             target: &target,
@@ -406,7 +416,7 @@ pub fn pull(opts: &PullOptions, ui: &mut dyn Ui) -> Result<pull::Report> {
     };
     let secret = secret::Secret::of(&target.remote);
     let mut ui = secret::Hush::new(ui, secret.as_ref());
-    let pulled = open_engine(opts.engine, &target.remote).and_then(|mut engine| {
+    let pulled = engine_for(opts.engine, &target.remote, &ui).and_then(|mut engine| {
         let request = pull::Request {
             dir: &dir,
             target: &target,
@@ -438,7 +448,7 @@ pub fn status(opts: &StatusOptions, ui: &mut dyn Ui) -> Result<status::Report> {
     let Resolved { target, state, .. } = resolve(dir, None)?;
     let secret = secret::Secret::of(&target.remote);
     let mut ui = secret::Hush::new(ui, secret.as_ref());
-    let found = open_engine(opts.engine, &target.remote)
+    let found = engine_for(opts.engine, &target.remote, &ui)
         .and_then(|mut engine| status::run(&mut engine, dir, &target, state.as_ref(), &mut ui));
     secret::settle(found, secret.as_ref(), |r: &mut status::Report| {
         &mut r.remote

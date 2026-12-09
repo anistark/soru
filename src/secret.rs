@@ -80,6 +80,10 @@ impl Ui for Hush<'_> {
         let question = self.clean(question);
         self.ui.confirm(&question)
     }
+
+    fn interactive(&self) -> bool {
+        self.ui.interactive()
+    }
 }
 
 /// A command's result, with the secret out of it: a failure's text cleaned, and a report's

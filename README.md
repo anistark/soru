@@ -198,7 +198,7 @@ soru is built to be called from CI jobs, scripts and AI agents: no prompts witho
 
 ### JSON output
 
-`--json` prints one JSON object on stdout, for success and failure alike, and never asks a question. Progress stays on stderr.
+`--json` prints one JSON object on stdout, for success and failure alike, and never asks a question, not even git's question for a login (it fails with `auth` instead). Progress stays on stderr.
 
 ```sh
 soru --json push ./site anistark/soru@main:docs

@@ -263,6 +263,37 @@ fn a_login_that_cannot_push_fails_push_access() {
     assert_eq!(status(&v, "path"), "ok");
     assert_eq!(status(&v, "push-access"), "failed", "{v}");
     assert_eq!(Mirror::new(&remote.url, true).tip("main"), tip);
+
+    // And it doesn't ask for a login. git would ask an askpass program first, then the
+    // terminal (where `cargo test` in a terminal used to wait for good): here the askpass
+    // program notes that it was asked, and answers.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempDir::new("doctor-askpass");
+        let asked = tmp.join("asked");
+        let askpass = tmp.join("askpass");
+        write(
+            &askpass,
+            format!(
+                "#!/bin/sh\necho \"$1\" >> '{}'\necho someone\n",
+                asked.display()
+            ),
+        );
+        fs::set_permissions(&askpass, fs::Permissions::from_mode(0o755)).unwrap();
+        let run = soru_with(
+            &["--json", "doctor", &target],
+            &[("GIT_ASKPASS", p(&askpass))],
+            &["GIT_TERMINAL_PROMPT"],
+        );
+        run.exits(1);
+        assert_eq!(status(&report(&run), "push-access"), "failed");
+        assert!(
+            !asked.exists(),
+            "doctor asked for a login: {}",
+            fs::read_to_string(&asked).unwrap_or_default()
+        );
+    }
 }
 
 #[test]

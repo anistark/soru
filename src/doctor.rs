@@ -171,6 +171,8 @@ pub fn run(req: &Request<'_>, ui: &mut dyn Ui) -> Report {
             return report;
         }
     };
+    // The question is whether the saved login works: asking for one would hang the check.
+    engine.never_prompt();
     report.checks.push(match engine.identity() {
         Ok(who) => Check::ok("identity", format!("commits as {who}")),
         Err(failure) => Check::failed("identity", failure),

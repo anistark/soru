@@ -106,6 +106,10 @@ pub fn env(cmd: &mut Command, hermetic: bool) -> &mut Command {
     }
     // No test waits on crates.io (`soru doctor` would ask it for the newest release).
     cmd.env("SORU_NO_UPDATE_CHECK", "1");
+    // Nor on a person: git asks for a login on the terminal when a host wants one, and
+    // `cargo test` in a terminal would wait there for good. CI has no terminal and never sees
+    // it. An empty GIT_ASKPASS also skips core.askPass and SSH_ASKPASS.
+    cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_ASKPASS", "");
     if !hermetic {
         // A real host needs the user's config (credentials), but never a signing prompt.
         cmd.env("GIT_CONFIG_COUNT", "1")

@@ -10,6 +10,7 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 - The temporary folder is always new and readable only by you. On a shared `/tmp` it used to be readable by others, and one prepared in advance would have been used.
 
 ### Fixed
+- `--json`, the MCP server and the library could stop and wait for a login on the terminal: with the git engine, a host that wanted one made git ask for a username. They now fail with the code `auth` instead. The command in a terminal still lets git ask, as git does.
 - Pushing to a path that runs through a file upstream (`notes/x` where `notes` is a file) deleted that file. It's refused now, with exit 3 and the new error code `path-blocked`.
 - The git engine stops instead of silently deleting entries it can't hold (`.git/…` or `..` inside the path upstream). The native engine keeps them.
 
@@ -19,7 +20,7 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 - `soru --help` (and bare `soru`) opens with a pixel wordmark and colours its headings, commands and flags on a terminal, and ends with a link to the docs. Piped help stays plain, `NO_COLOR` turns the colours off, and `--version` is still one line.
 
 ### Added
-- `soru doctor`: checks what a push depends on (git, who commits, the remote and branch, what's at the path, whether your login may push, the host's branch rules) and says what to do about anything that's off. It asks the host without pushing anything. Exit 1 and the new code `checks-failed` when a check fails, and `--json` gives the list.
+- `soru doctor`: checks what a push depends on (git, who commits, the remote and branch, what's at the path, whether your login may push, the host's branch rules) and says what to do about anything that's off. It asks the host without pushing anything, and never stops to ask you for a login. Exit 1 and the new code `checks-failed` when a check fails, and `--json` gives the list.
 - `soru completions <shell>` prints a completion script for bash, zsh, fish, elvish and powershell.
 - `soru man` prints a man page (`soru man push` for a command's), and `soru man --dir <dir>` writes them all into a folder.
 - Prebuilt binaries: from this release on, each release on GitHub has archives for macOS and Linux (Apple silicon, Intel, ARM64) with the binary, completions and man pages. `cargo binstall soru` installs from them.

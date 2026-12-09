@@ -12,7 +12,7 @@ mod bin;
 #[path = "common/http.rs"]
 mod http;
 
-use bin::{p, soru};
+use bin::{p, soru, soru_with};
 use common::{BareRemote, Mirror, TempDir, seed, write};
 use http::{Fault, HttpServer};
 
@@ -199,4 +199,99 @@ fn a_hook_that_says_no_is_reported_in_its_own_words() {
             drop(server);
         }
     }
+}
+
+/// An askpass program that notes each question in `asked` and answers it: git asks one before
+/// the terminal, so this sees every login question git would put to a person.
+#[cfg(unix)]
+fn recording_askpass(dir: &TempDir) -> (std::path::PathBuf, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let asked = dir.join("asked");
+    let askpass = dir.join("askpass");
+    write(
+        &askpass,
+        format!(
+            "#!/bin/sh\necho \"$1\" >> '{}'\necho someone\n",
+            asked.display()
+        ),
+    );
+    fs::set_permissions(&askpass, fs::Permissions::from_mode(0o755)).unwrap();
+    (askpass, asked)
+}
+
+/// `--json`, MCP and the library promise never to ask, and a login is a question too: git
+/// would put it on the terminal, where nothing reading JSON can answer. They fail with `auth`
+/// instead. The command in a terminal still lets git ask, as git itself does.
+#[cfg(unix)]
+#[test]
+fn nothing_but_the_command_asks_for_a_login() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let (remote, server, local, target) = setup("no-asking");
+    let tip = Mirror::new(&remote.url, true).tip("main");
+    *server.fault.lock().unwrap() = Fault::PushNeedsLogin;
+    let tmp = TempDir::new("askpass");
+    let (askpass, asked) = recording_askpass(&tmp);
+    let asking = [("GIT_ASKPASS", p(&askpass))];
+    let unblocked = ["GIT_TERMINAL_PROMPT"];
+
+    let json = soru_with(
+        &["--json", "push", p(local.path()), &target],
+        &asking,
+        &unblocked,
+    );
+    json.exits(4);
+    assert!(json.stdout.contains("\"code\":\"auth\""), "{}", json.stdout);
+    assert!(
+        !asked.exists(),
+        "--json asked for a login: {}",
+        fs::read_to_string(&asked).unwrap_or_default()
+    );
+
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_soru"));
+    cmd.arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    common::env(&mut cmd, true);
+    cmd.env("GIT_ASKPASS", &askpass)
+        .env_remove("GIT_TERMINAL_PROMPT");
+    let mut mcp = cmd.spawn().unwrap();
+    {
+        let mut stdin = mcp.stdin.take().unwrap();
+        let call = serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {
+                "name": "soru_push",
+                "arguments": {"dir": p(local.path()), "target": target},
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                },
+            },
+        });
+        writeln!(stdin, "{call}").unwrap();
+    }
+    let out = mcp.wait_with_output().unwrap();
+    let answer = String::from_utf8_lossy(&out.stdout);
+    assert!(answer.contains("\"isError\":true"), "{answer}");
+    assert!(answer.contains("auth"), "{answer}");
+    assert!(
+        !asked.exists(),
+        "MCP asked for a login: {}",
+        fs::read_to_string(&asked).unwrap_or_default()
+    );
+    assert_eq!(Mirror::new(&remote.url, true).tip("main"), tip);
+
+    // The command itself, run by a person: git asks (the native engine never does).
+    let plain = soru_with(&["push", p(local.path()), &target], &asking, &unblocked);
+    plain.exits(4);
+    let native = std::env::var("SORU_ENGINE").is_ok_and(|e| e == "native");
+    assert_eq!(
+        asked.exists(),
+        !native,
+        "the command should let git ask for a login on the git engine only"
+    );
+    assert_eq!(Mirror::new(&remote.url, true).tip("main"), tip);
 }

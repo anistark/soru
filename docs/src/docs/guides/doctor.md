@@ -9,7 +9,7 @@ order: 6
 
 `soru doctor` looks at everything a push depends on and prints one line per check. Run it before the first push to a new repository, when a push fails and the reason isn't clear, or in a CI job that should stop early with a useful message.
 
-It only reads and asks. Nothing is committed, pushed or written to your folder, so it's safe to run anywhere.
+It only reads and asks. Nothing is committed, pushed or written to your folder, so it's safe to run anywhere. It never stops to ask you for a login either: it checks the one you have saved, and a missing one is a failed check with the way to set it up.
 
 ```console
 $ soru doctor anistark/site@main:docs

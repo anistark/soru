@@ -51,6 +51,12 @@ impl soru::Ui for Log {
 }
 ```
 
+A `Ui` is also asked whether anyone can answer git's own questions, a login above all, which git puts on the terminal. `interactive()` says no by default, and then the git engine never asks: a login that isn't saved fails with `auth`. Return `true` only for a person at a terminal:
+
+```rust
+fn interactive(&self) -> bool { true }
+```
+
 ## Engines
 
 `options.engine = Some(soru::EngineKind::Native)` picks the engine, otherwise `SORU_ENGINE` decides, else git. Both read git's environment and config from the process, like the command does.

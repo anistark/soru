@@ -543,6 +543,12 @@ impl Ui for Terminal {
         eprintln!("soru: warning: {message}");
     }
 
+    /// The command in a terminal may let git ask for a login, as git itself would. `--json`
+    /// never does.
+    fn interactive(&self) -> bool {
+        self.interactive
+    }
+
     fn confirm(&mut self, question: &str) -> Option<bool> {
         if !self.interactive || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
             return None;
