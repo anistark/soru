@@ -93,11 +93,11 @@ That writes `soru.1` and one page per command (`soru-push.1`, `soru-pull.1`, and
 
 ```console
 $ soru --version
- ▄▄▄  ▄▄  ▄ ▄▄ ▄  ▄   soru 0.9.0
+ ▄▄▄  ▄▄  ▄ ▄▄ ▄  ▄   soru 0.9.1
 ▀▄▄  █  █ █▀   █  █   push a folder into any git repo
 ▄▄▄▀ ▀▄▄▀ █    ▀▄▄█   at an exact path, without cloning it
 
-Update available: 0.9.0 → 1.0.0
+Update available: 0.9.1 → 1.0.0
 To update, run: soru self update
 What's new: https://anistark.github.io/soru/docs/reference/changelog/
 ```
@@ -111,11 +111,11 @@ It reads soru's entry in the crates.io index (the same file cargo reads), gives 
 
 ```console
 $ soru self update --check
-soru 1.0.0 is out (this is 0.9.0)
+soru 1.0.0 is out (this is 0.9.1)
   update with: soru self update (the release archive)
 $ soru self update
-soru: updating 0.9.0 to 1.0.0: https://github.com/anistark/soru/releases/download/v1.0.0/soru-aarch64-apple-darwin.tar.gz
-soru: updated 0.9.0 to 1.0.0 with the release archive
+soru: updating 0.9.1 to 1.0.0: https://github.com/anistark/soru/releases/download/v1.0.0/soru-aarch64-apple-darwin.tar.gz
+soru: updated 0.9.1 to 1.0.0 with the release archive
   /usr/local/bin/soru
   what's new: https://anistark.github.io/soru/docs/reference/changelog/
 ```

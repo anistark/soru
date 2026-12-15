@@ -72,6 +72,6 @@ These can change in any release, so don't parse them:
 
 - A usage error under `--json` now has `command` like every other object (the command named in the arguments, or null), and its hint names that command's help.
 - `soru doctor` and the code `checks-failed` are new in 0.8.0, and `path-blocked` came with the 0.7 work. Both are additions.
-- `soru self update` and the code `update-failed` are new after 0.9.0. Both are additions.
+- `soru self update` and the code `update-failed` are new in 0.9.1. Both are additions.
 
 Nothing else a script could rely on has changed since 0.6.0, when `--json` arrived.
