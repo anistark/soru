@@ -18,6 +18,8 @@ use std::process::{Command, Stdio};
 
 #[path = "common/bin.rs"]
 mod bin;
+#[path = "common/files.rs"]
+mod files;
 
 use bin::{Run, arguments, flags, flat, p, shorts, soru, soru_in};
 use common::{BareRemote, Mirror, TempDir, seed, write};
@@ -95,6 +97,12 @@ const COMMANDS: &[Frozen] = &[
         flags: &[("--dir", None)],
         values: &[ENGINES],
     },
+    Frozen {
+        name: "self update",
+        args: &[],
+        flags: &[("--check", None)],
+        values: &[ENGINES],
+    },
 ];
 
 /// The values a choice has in `--help`: `- git: …` lines, or `[possible values: a, b]`.
@@ -121,11 +129,8 @@ fn the_commands_and_their_flags_stay() {
         .filter_map(|line| line.split_whitespace().next())
         .collect();
     for command in COMMANDS {
-        assert!(
-            listed.contains(command.name),
-            "`soru {}` is gone",
-            command.name
-        );
+        let first = command.name.split(' ').next().unwrap();
+        assert!(listed.contains(first), "`soru {}` is gone", command.name);
     }
     let root_flags = flags(&root.stdout);
     for flag in ["--engine", "--json", "--help", "--version"] {
@@ -136,8 +141,13 @@ fn the_commands_and_their_flags_stay() {
         Some("-V")
     );
 
+    // `self update` is known by its other name too.
+    soru(&["self", "upgrade", "--help"]).ok();
+
     for command in COMMANDS {
-        let run = soru(&[command.name, "--help"]);
+        let mut words: Vec<&str> = command.name.split(' ').collect();
+        words.push("--help");
+        let run = soru(&words);
         run.ok();
         let help = &run.stdout;
         let name = command.name;
@@ -184,6 +194,7 @@ fn the_commands_and_their_flags_stay() {
         "mcp",
         "completions",
         "man",
+        "self",
     ] {
         assert!(offers(&man, page), "`soru man {page}` is gone");
     }
@@ -466,6 +477,7 @@ const CODES: &[(&str, u8)] = &[
     ("sha256-unsupported", 1),
     ("unsupported-server", 1),
     ("checks-failed", 1),
+    ("update-failed", 1),
     ("usage", 2),
     ("invalid-target", 2),
     ("no-target", 2),
@@ -509,6 +521,48 @@ fn error_codes_keep_their_names_and_exit_codes() {
     .map(|e| *e as u8)
     .collect();
     assert_eq!(exits, [0, 1, 2, 3, 4]);
+}
+
+/// `soru self update`'s report, read through the library against a stand-in for crates.io
+/// (the binary would ask the real one). The CLI adds `ok` and `command`, as to every object.
+const SELF_UPDATE: Fields = &[
+    ("status", &["string"]),
+    ("current", &["string"]),
+    ("latest", &["string"]),
+    ("how", &["string"]),
+    ("path", &["string"]),
+];
+
+#[test]
+fn the_self_update_json_stays() {
+    let server = files::FileServer::start();
+    let current = env!("CARGO_PKG_VERSION");
+    server.put(
+        "/index",
+        format!("{{\"name\":\"soru\",\"vers\":\"{current}\",\"yanked\":false}}\n"),
+    );
+    let home = TempDir::new("contract-self-update");
+    let exe = home.join("soru");
+    write(&exe, "#!/bin/sh\n");
+    let options = soru::SelfUpdateOptions {
+        check: true,
+        index: Some(format!("{}/index", server.url)),
+        exe: Some(exe),
+        ..Default::default()
+    };
+    let report = soru::self_update(&options, &mut soru::Quiet).unwrap();
+    let v = serde_json::to_value(&report).unwrap();
+    has(&v, SELF_UPDATE, "self update");
+    one_of(
+        &v["status"],
+        &["newest", "available", "updated"],
+        "self update status",
+    );
+    one_of(
+        &v["how"],
+        &["cargo-binstall", "cargo-install", "release-archive"],
+        "self update how",
+    );
 }
 
 // ── the MCP tools ──────────────────────────────────────────────────────────

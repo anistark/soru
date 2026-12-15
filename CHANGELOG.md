@@ -4,7 +4,11 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+- `soru self update` (or `soru self upgrade`) installs the newest release the way soru was installed: `cargo binstall` or `cargo install --locked` in cargo's bin folder, otherwise this machine's release archive, checked against its sha256 and tried before it replaces the old soru. `--check` only says whether a newer release is out. A failure leaves the old soru in place, with the new error code `update-failed`.
+
 ### Changed
+- The update notice after `soru --version`, and `soru doctor`, now say to run `soru self update`.
 - `soru --version` in a terminal shows the pixel wordmark with the version, like the top of `soru --help`. Piped or captured, it's still the one `soru <version>` line.
 
 ## [0.9.0] - 2026-12-10

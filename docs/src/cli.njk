@@ -12,7 +12,7 @@ permalink: /cli/
   <header class="tui-head">
     <h1 class="tui-title pixel">soru<span class="dim">(1)</span></h1>
     <nav class="tabs" aria-label="commands">
-      {% for cmd in cli.commands %}<a href="#{{ cmd.name }}" data-tab="{{ cmd.name }}"><kbd>{{ loop.index }}</kbd>{{ cmd.name }}</a>{% endfor %}
+      {% for cmd in cli.commands %}<a href="#{{ cmd.name | replace(' ', '-') }}" data-tab="{{ cmd.name | replace(' ', '-') }}"><kbd>{{ loop.index }}</kbd>{{ cmd.name }}</a>{% endfor %}
     </nav>
   </header>
 
@@ -27,14 +27,14 @@ permalink: /cli/
     <div class="pane-body">
       {% for cmd in cli.commands %}
       {% set rows = cmd | cliRows(cli) %}
-      <section class="cmd" id="{{ cmd.name }}" data-invoke="{{ cmd | cliInvocation }}">
+      <section class="cmd" id="{{ cmd.name | replace(' ', '-') }}" data-invoke="{{ cmd | cliInvocation }}">
         <div class="explain cmd-about">
           <h3><span class="prompt" aria-hidden="true">$ </span>{{ cmd | cliUsage }}</h3>
           <p class="about">{{ cmd.about | inline | safe }}</p>
           {{ cmd.detail | md | safe }}
           {% if cmd.root %}
           <dl class="choices">
-            {% for sub in cli.commands %}{% if not sub.root %}<dt><a href="#{{ sub.name }}">{{ sub.name }}</a></dt><dd>{{ sub.about | inline | safe }}</dd>{% endif %}{% endfor %}
+            {% for sub in cli.commands %}{% if not sub.root %}<dt><a href="#{{ sub.name | replace(' ', '-') }}">{{ sub.name }}</a></dt><dd>{{ sub.about | inline | safe }}</dd>{% endif %}{% endfor %}
           </dl>
           {% endif %}
           {% if cmd.see %}<p class="see"><a href="{{ cmd.see.url }}">docs: {{ cmd.see.title }}</a></p>{% endif %}

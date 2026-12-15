@@ -39,6 +39,7 @@ mod plan;
 pub mod pull;
 pub mod push;
 mod secret;
+pub mod self_update;
 pub mod state;
 pub mod status;
 mod sync;
@@ -508,6 +509,60 @@ pub fn doctor(opts: &DoctorOptions, ui: &mut dyn Ui) -> Result<doctor::Report> {
         report.hide(secret);
     }
     Ok(report)
+}
+
+/// What [`self_update()`] does, and where it looks. The defaults are this soru, crates.io and
+/// GitHub's releases.
+#[derive(Clone, Debug, Default)]
+pub struct SelfUpdateOptions {
+    /// Only say whether a newer release is out; change nothing.
+    pub check: bool,
+    /// soru's crates.io index entry. `None`: [`update::INDEX`].
+    pub index: Option<String>,
+    /// Where the release archives are. `None`: [`self_update::RELEASES`].
+    pub releases: Option<String>,
+    /// The soru to replace. `None`: the running one.
+    pub exe: Option<PathBuf>,
+    /// cargo's bin folder. `None`: `$CARGO_HOME/bin`, else `~/.cargo/bin`.
+    pub cargo_bin: Option<PathBuf>,
+    /// The `PATH` to find cargo and cargo-binstall in. `None`: this process's.
+    pub path: Option<std::ffi::OsString>,
+}
+
+/// Replace soru with the newest release on crates.io, the way it was installed: `cargo
+/// binstall` or `cargo install` when it's in cargo's bin folder, this machine's release
+/// archive (sha256-checked) anywhere else. The new soru is run once before it replaces the old.
+pub fn self_update(opts: &SelfUpdateOptions, ui: &mut dyn Ui) -> Result<self_update::Report> {
+    let exe = match &opts.exe {
+        Some(exe) => exe.clone(),
+        None => std::env::current_exe().map_err(|e| {
+            Failure::error(format!("couldn't tell where this soru is: {e}"))
+                .with_hint("run the soru you want to update by its full path")
+        })?,
+    };
+    let cargo_bin = opts.cargo_bin.clone().or_else(|| {
+        std::env::var_os("CARGO_HOME")
+            .filter(|h| !h.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")))
+            .map(|home| home.join("bin"))
+    });
+    let request = self_update::Request {
+        check: opts.check,
+        current: env!("CARGO_PKG_VERSION").to_string(),
+        index: opts
+            .index
+            .clone()
+            .unwrap_or_else(|| update::INDEX.to_string()),
+        releases: opts
+            .releases
+            .clone()
+            .unwrap_or_else(|| self_update::RELEASES.to_string()),
+        exe,
+        cargo_bin,
+        path: opts.path.clone(),
+    };
+    self_update::run(&request, ui)
 }
 
 fn not_a_folder(dir: &Path) -> Failure {

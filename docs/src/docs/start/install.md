@@ -98,11 +98,29 @@ $ soru --version
 ▄▄▄▀ ▀▄▄▀ █    ▀▄▄█   at an exact path, without cloning it
 
 Update available: 0.9.0 → 1.0.0
-To update, run: cargo install soru --locked
+To update, run: soru self update
 What's new: https://anistark.github.io/soru/docs/reference/changelog/
 ```
 
 It reads soru's entry in the crates.io index (the same file cargo reads), gives up after two seconds, and says nothing when it can't reach it. Piped or captured, `--version` prints only the `soru <version>` line, without the wordmark, and never touches the network. Set `SORU_NO_UPDATE_CHECK=1` to turn the check off.
+
+`soru self update` (or `soru self upgrade`) installs the newest release the way soru was installed:
+
+- **In cargo's bin folder** (`~/.cargo/bin`, or `$CARGO_HOME/bin`): it runs `cargo binstall soru@<version>` when you have [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), and `cargo install --locked soru@<version>` when you don't.
+- **Anywhere else** (a release archive you unpacked): it downloads this machine's archive from the GitHub release, checks it against its `.sha256`, runs the new `soru --version` once, and only then renames it over the old one. A failure at any step leaves the old soru as it was. In a folder your user can't write, such as `/usr/local/bin`, run it with `sudo`.
+
+```console
+$ soru self update --check
+soru 1.0.0 is out (this is 0.9.0)
+  update with: soru self update (the release archive)
+$ soru self update
+soru: updating 0.9.0 to 1.0.0: https://github.com/anistark/soru/releases/download/v1.0.0/soru-aarch64-apple-darwin.tar.gz
+soru: updated 0.9.0 to 1.0.0 with the release archive
+  /usr/local/bin/soru
+  what's new: https://anistark.github.io/soru/docs/reference/changelog/
+```
+
+`--check` only reads crates.io and changes nothing. Right after a release is published, its archives take a few minutes to build: until they're up, the update stops with `update-failed` and nothing changes.
 
 ## In CI
 

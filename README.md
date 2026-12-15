@@ -55,7 +55,9 @@ Building it needs Rust 1.95 or newer.
 
 Shell completions and man pages come from soru itself: `soru completions zsh > ~/.zfunc/_soru` (also bash, fish, elvish and powershell) and `soru man --dir ~/.local/share/man/man1`. The release archives carry both.
 
-In a terminal, `soru --version` shows the pixel wordmark with the version, and tells you when a newer release is out and how to update (`cargo install soru --locked`). Piped, it prints only the `soru <version>` line. `SORU_NO_UPDATE_CHECK=1` turns the check off.
+In a terminal, `soru --version` shows the pixel wordmark with the version, and tells you when a newer release is out. Piped, it prints only the `soru <version>` line. `SORU_NO_UPDATE_CHECK=1` turns the check off.
+
+`soru self update` (or `soru self upgrade`) installs the newest release the way soru was installed: with `cargo binstall` or `cargo install --locked` when it's in cargo's bin folder, otherwise by replacing it with this machine's release archive, checked against its sha256. `--check` only says whether one is out.
 
 By default soru runs git 2.34 or newer from your `PATH`, with your git credentials (SSH keys, credential helpers). With `--engine native` it doesn't need git at all: see [Engines](#engines).
 
@@ -220,7 +222,7 @@ soru --json push ./site anistark/soru@main:docs
 
 | Exit | Codes |
 |---|---|
-| 1 | `error`, `network`, `git-missing`, `identity`, `missing-branch`, `missing-path`, `path-not-folder`, `gave-up`, `cancelled`, `delete-refused`, `empty-folder`, `state`, `sign-failed`, `pr-failed`, `lfs`, `symlink`, `sha256-unsupported`, `unsupported-server`, `checks-failed` |
+| 1 | `error`, `network`, `git-missing`, `identity`, `missing-branch`, `missing-path`, `path-not-folder`, `gave-up`, `cancelled`, `delete-refused`, `empty-folder`, `state`, `sign-failed`, `pr-failed`, `lfs`, `symlink`, `sha256-unsupported`, `unsupported-server`, `checks-failed`, `update-failed` |
 | 2 | `usage`, `invalid-target`, `no-target`, `not-a-folder`, `not-empty`, `tracks-elsewhere`, `unknown-forge`, `insecure-http` |
 | 3 | `conflict`, `unresolved`, `unmerged`, `path-exists`, `path-blocked` |
 | 4 | `refused`, `auth`, `protected-branch` |

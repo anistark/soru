@@ -45,6 +45,24 @@ enum Command {
     Completions(CompletionsArgs),
     /// Print the man page, or write every page into a folder
     Man(ManArgs),
+    /// Update soru to the newest release, the way it was installed
+    #[command(name = "self", subcommand)]
+    SelfCommand(SelfCommand),
+}
+
+/// soru itself (one command for now; `self` keeps it apart from the folder commands).
+#[derive(Subcommand)]
+enum SelfCommand {
+    /// Update soru to the newest release, the way it was installed
+    #[command(visible_alias = "upgrade")]
+    Update(SelfUpdateArgs),
+}
+
+#[derive(Args)]
+struct SelfUpdateArgs {
+    /// Only say whether a newer release is out; change nothing
+    #[arg(long)]
+    check: bool,
 }
 
 #[derive(Args)]
@@ -148,7 +166,7 @@ struct CompletionsArgs {
 #[derive(Args)]
 struct ManArgs {
     /// The command whose page to print [default: soru itself]
-    #[arg(value_parser = ["push", "pull", "status", "doctor", "mcp", "completions", "man"])]
+    #[arg(value_parser = ["push", "pull", "status", "doctor", "mcp", "completions", "man", "self"])]
     command: Option<String>,
 
     /// Write every page (soru.1, soru-push.1, ...) into this folder instead of printing one
@@ -204,6 +222,9 @@ fn main() -> ExitCode {
         Command::Pull(args) => ("pull", pull(args, cli.engine, &mut ui)),
         Command::Status(args) => ("status", status(args, cli.engine, &mut ui)),
         Command::Doctor(args) => ("doctor", doctor(args, cli.engine, &mut ui)),
+        Command::SelfCommand(SelfCommand::Update(args)) => {
+            ("self update", self_update(args, &mut ui))
+        }
         Command::Mcp | Command::Completions(_) | Command::Man(_) => unreachable!("done above"),
     };
     match result {
@@ -326,7 +347,7 @@ fn update_notice() {
     let current = env!("CARGO_PKG_VERSION");
     eprintln!();
     eprintln!("{warn}Update available:{warn:#} {current} → {latest}");
-    eprintln!("To update, run: {literal}cargo install soru --locked{literal:#}");
+    eprintln!("To update, run: {literal}soru self update{literal:#}");
     eprintln!("What's new: {DOCS}/docs/reference/changelog/");
 }
 
@@ -521,6 +542,19 @@ fn doctor(args: &DoctorArgs, engine: Option<EngineKind>, ui: &mut Terminal) -> R
     })
 }
 
+fn self_update(args: &SelfUpdateArgs, ui: &mut Terminal) -> Result<Done> {
+    let options = soru::SelfUpdateOptions {
+        check: args.check,
+        ..Default::default()
+    };
+    let report = soru::self_update(&options, ui)?;
+    Ok(Done {
+        text: output::render_self_update(&report),
+        json: to_json(&report),
+        problem: None,
+    })
+}
+
 /// A completion script for `shell`, on stdout.
 fn completions(shell: Shell) -> io::Result<()> {
     let mut script = Vec::new();
@@ -547,8 +581,11 @@ fn man(args: &ManArgs) -> io::Result<()> {
         return io::stdout().lock().write_all(&roff);
     };
     std::fs::create_dir_all(dir)?;
-    for command in std::iter::once(&root).chain(root.get_subcommands()) {
+    // Every command, and the commands under one (`soru-self-update.1`).
+    let mut todo = vec![&root];
+    while let Some(command) = todo.pop() {
         page(command).generate_to(dir)?;
+        todo.extend(command.get_subcommands());
     }
     Ok(())
 }

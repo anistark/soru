@@ -41,7 +41,10 @@ fn the_web_terminal_matches_help() {
         let run = if root {
             soru(&["--help"])
         } else {
-            soru(&[name, "--help"])
+            // `self update` is two words on the command line.
+            let mut words: Vec<&str> = name.split(' ').collect();
+            words.push("--help");
+            soru(&words)
         };
         run.ok();
         let help = &run.stdout;
@@ -99,7 +102,7 @@ fn the_web_terminal_matches_help() {
     let listed: Vec<&str> = commands
         .iter()
         .filter(|c| c["root"] != true)
-        .map(|c| text(&c["name"]))
+        .map(|c| text(&c["name"]).split(' ').next().unwrap())
         .collect();
     let help = soru(&["--help"]).stdout;
     let real: Vec<&str> = help

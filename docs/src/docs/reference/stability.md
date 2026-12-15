@@ -16,7 +16,7 @@ The tests in `tests/contract.rs` hold soru to this list. A change that breaks on
 
 ### Commands and flags
 
-- **The commands:** `push`, `pull`, `status`, `doctor`, `mcp`, `completions` and `man`.
+- **The commands:** `push`, `pull`, `status`, `doctor`, `mcp`, `completions`, `man` and `self update` (also `self upgrade`).
 - **Their arguments, in their order:** `push [DIR] [TARGET]`, `pull [TARGET] [DIR]`, `status [DIR]`, `doctor [TARGET]`, `completions <SHELL>`, `man [COMMAND]`. A new argument can only come after these.
 - **Every flag, with its short form:** see the [web terminal](/cli/) for the full list. The values of `--engine` (`git`, `native`) and `--mode` (`replace`, `overlay`, `add`) are frozen too.
 - **The [target syntax](/docs/reference/targets/):** `<remote>[@<branch>]:<path>`, and `owner/repo` as GitHub shorthand.
@@ -72,5 +72,6 @@ These can change in any release, so don't parse them:
 
 - A usage error under `--json` now has `command` like every other object (the command named in the arguments, or null), and its hint names that command's help.
 - `soru doctor` and the code `checks-failed` are new in 0.8.0, and `path-blocked` came with the 0.7 work. Both are additions.
+- `soru self update` and the code `update-failed` are new after 0.9.0. Both are additions.
 
 Nothing else a script could rely on has changed since 0.6.0, when `--json` arrived.

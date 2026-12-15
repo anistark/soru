@@ -716,6 +716,10 @@
             {
               "value": "man",
               "about": ""
+            },
+            {
+              "value": "self",
+              "about": ""
             }
           ],
           "about": "The command whose page to print [default: soru itself]",
@@ -739,7 +743,8 @@
           "exit": 0,
           "lines": [
             "# nothing is printed: the folder now holds soru.1, soru-push.1, soru-pull.1,",
-            "# soru-status.1, soru-doctor.1, soru-mcp.1, soru-completions.1 and soru-man.1"
+            "# soru-status.1, soru-doctor.1, soru-mcp.1, soru-completions.1, soru-man.1,",
+            "# soru-self.1 and soru-self-update.1"
           ]
         },
         {
@@ -779,6 +784,44 @@
             ".SH SYNOPSIS",
             "",
             "# ... and the rest of the page"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "self update",
+      "about": "Update soru to the newest release, the way it was installed",
+      "detail": "Checks crates.io for the newest release and replaces this soru with it. A soru in cargo's bin folder is updated with `cargo binstall` (when you have it) or `cargo install --locked`. One installed from a release archive is replaced with this machine's archive from GitHub, checked against its sha256 and run once before it goes in place, so a failure at any step leaves the old soru as it was.\n\n`soru self upgrade` is the same command.",
+      "see": {
+        "url": "/docs/start/install/#updating",
+        "title": "Updating"
+      },
+      "options": [
+        {
+          "long": "--check",
+          "about": "Only say whether a newer release is out; change nothing",
+          "detail": "Reads crates.io and prints the newest release and how soru would update itself. Nothing is downloaded or replaced."
+        }
+      ],
+      "outputs": [
+        {
+          "when": [
+            "--check"
+          ],
+          "exit": 0,
+          "lines": [
+            "soru 1.0.0 is out (this is {version})",
+            "  update with: soru self update (the release archive)"
+          ]
+        },
+        {
+          "when": [],
+          "exit": 0,
+          "lines": [
+            "soru: updating {version} to 1.0.0: https://github.com/anistark/soru/releases/download/v1.0.0/soru-aarch64-apple-darwin.tar.gz",
+            "soru: updated {version} to 1.0.0 with the release archive",
+            "  /usr/local/bin/soru",
+            "  what's new: https://anistark.github.io/soru/docs/reference/changelog/"
           ]
         }
       ]

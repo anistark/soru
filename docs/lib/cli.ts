@@ -88,7 +88,8 @@ export function help(cmd: Command, cli: Cli): string {
   };
   const out = [cmd.about, "", `Usage: ${usage(cmd)}`];
   if (cmd.root) {
-    const subs = cli.commands.filter((c) => !c.root);
+    // `self update` is listed as `self`, as clap lists a command that has commands of its own.
+    const subs = cli.commands.filter((c) => !c.root).map((c) => ({ name: c.name.split(" ")[0], about: c.about }));
     const width = Math.max(...subs.map((c) => c.name.length));
     out.push("", "Commands:", ...subs.map((c) => `  ${c.name.padEnd(width)}  ${c.about}`));
   }

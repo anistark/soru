@@ -13,6 +13,7 @@ soru doctor [<target> | <dir>]
 soru mcp
 soru completions <shell>
 soru man [<command>] [--dir <dir>]
+soru self update [--check]          # also: soru self upgrade
 ```
 
 Every command works in a throwaway bare repository in the OS temp dir (deleted at the end). It resolves the branch (the one in the target, or the remote's default), then fetches the tip without file contents. If the server ignores filters, soru warns that one snapshot was downloaded. The steps below name the git engine's commands; the native engine does the same through gix (see Engines).
@@ -115,7 +116,17 @@ Summaries go to stdout (with a web link for GitHub, GitLab and Codeberg). Progre
 
 `soru completions <shell>` (clap_complete) and `soru man [<command>] [--dir <dir>]` (clap_mangen) are made from the clap definition at run time, so they can't drift from `--help`. `man` uses the plain command (no banner, no colours), one page per command named `soru-<command>.1`.
 
-**Help** (`main.rs`, `command()`): clap `STYLES` in ANSI colours, a docs link in `after_help`, and on a terminal (stdout and stderr, `COLUMNS` not under 60) the half-block wordmark replaces the `about` line. `--version` prints the same wordmark (`banner`, with the version beside it) under the same conditions, or the plain `soru <version>` line (piped, narrow), then (both streams a terminal, `SORU_NO_UPDATE_CHECK` unset) `update::available()` reads `https://index.crates.io/so/ru/soru` with a 2 s timeout and, for a newer stable release, adds an "Update available" notice with `cargo install soru --locked` on stderr.
+### Self update (`src/self_update.rs`)
+
+`soru self update [--check]` (`soru::self_update`, alias `self upgrade`) reads the newest stable release from the crates.io index (`update::fetch`, not turned off by `SORU_NO_UPDATE_CHECK`: it was asked for) and installs it the way soru was installed:
+
+- **In cargo's bin folder** (`$CARGO_HOME/bin` or `~/.cargo/bin`, compared after `canonicalize`): `cargo binstall --no-confirm soru@<v>` when `cargo-binstall` is on `PATH`, else `cargo install --locked soru@<v>`. cargo's stdout goes to soru's stderr, so `--json` stays one object. Afterwards `<exe> --version` must say the new version.
+- **Anywhere else:** the release archive for this machine (`self_update::target`, the release workflow's four targets) from `RELEASES/v<v>/soru-<target>.tar.gz`, checked against its `.sha256` (gix's SHA-256 hasher, no new dependency), unpacked with the system `tar` in a `Scratch` folder, run once (`--version` must say `soru <v>`), copied next to the old soru and renamed over it. Any failure before the rename leaves the old soru as it was.
+- **Failures:** `network` (crates.io or the download unreachable), `update-failed` (no build for this machine or not uploaded yet, a checksum mismatch, a new soru that says another version, cargo failing or missing, a folder it can't write).
+- `SelfUpdateOptions` takes the index, the releases, the exe, cargo's bin folder and `PATH`, so `tests/self_update.rs` runs both paths against `tests/common/files.rs` (a static HTTP server) with fake `cargo` and `cargo-binstall` scripts, and nothing touches the network.
+- `self` is a command with commands of its own, the only one. `docs/src/_data/cli.json` names it `self update`: `tests/docs.rs` and `tests/contract.rs` split names on the space, the web terminal uses `self-update` as its anchor and lists it as `self` in the root help, as clap does. `soru man --dir` writes `soru-self.1` and `soru-self-update.1`.
+
+**Help** (`main.rs`, `command()`): clap `STYLES` in ANSI colours, a docs link in `after_help`, and on a terminal (stdout and stderr, `COLUMNS` not under 60) the half-block wordmark replaces the `about` line. `--version` prints the same wordmark (`banner`, with the version beside it) under the same conditions, or the plain `soru <version>` line (piped, narrow), then (both streams a terminal, `SORU_NO_UPDATE_CHECK` unset) `update::available()` reads `https://index.crates.io/so/ru/soru` with a 2 s timeout and, for a newer stable release, adds an "Update available" notice with `soru self update` on stderr.
 
 ### Automation (v0.6)
 
@@ -129,7 +140,7 @@ Summaries go to stdout (with a web link for GitHub, GitLab and Codeberg). Progre
 
 ### Exit codes (`src/exit.rs`)
 
-`0` done, or nothing to do · `1` error (network, git missing, refused deletion, unreadable state, signing failed, pull request not opened, an LFS transfer failed, a pull would write through a symlink, a SHA-256 repository, a doctor check failed, unexpected) · `2` usage (bad arguments, target, folder, `--author`, no saved target, pull into a non-empty untracked folder or with a different target, `--pr` on an unknown host, an `http://` remote that wants a token, a bad `SORU_ENGINE`) · `3` conflict (changed on both sides, unresolved files, path exists in `add` mode, a path that runs through a file upstream, or a pull left files to resolve) · `4` refused by the host.
+`0` done, or nothing to do · `1` error (network, git missing, refused deletion, unreadable state, signing failed, pull request not opened, an LFS transfer failed, a pull would write through a symlink, a SHA-256 repository, a doctor check failed, a self update failed, unexpected) · `2` usage (bad arguments, target, folder, `--author`, no saved target, pull into a non-empty untracked folder or with a different target, `--pr` on an unknown host, an `http://` remote that wants a token, a bad `SORU_ENGINE`) · `3` conflict (changed on both sides, unresolved files, path exists in `add` mode, a path that runs through a file upstream, or a pull left files to resolve) · `4` refused by the host.
 
 ### Target syntax: `<remote>[@<branch>]:<path>` (`src/target.rs`)
 
@@ -150,7 +161,7 @@ Summaries go to stdout (with a web link for GitHub, GitLab and Codeberg). Progre
 
 ### The frozen surface (v0.9)
 
-From 0.9.0, what scripts and agents use is frozen until a 2.0: the commands, their arguments (in order) and flags with their short forms, the values of `--engine`, `--mode` and the other choices, the target syntax, the environment variables (not `SORU_SCRATCH_DIR`), exit and error codes, the `--json` fields and their types (enum values included: push statuses, change kinds, pull request states, check names and statuses), the MCP tools and their arguments (no optional one may become required), the Action's inputs and outputs, and `.soru/` format version 1. Adding is fine; renaming, removing or changing a type or meaning isn't.
+From 0.9.0, what scripts and agents use is frozen until a 2.0: the commands (`self update` included), their arguments (in order) and flags with their short forms, the values of `--engine`, `--mode` and the other choices, the target syntax, the environment variables (not `SORU_SCRATCH_DIR`), exit and error codes, the `--json` fields and their types (enum values included: push statuses, change kinds, pull request states, check names and statuses), the MCP tools and their arguments (no optional one may become required), the Action's inputs and outputs, and `.soru/` format version 1. Adding is fine; renaming, removing or changing a type or meaning isn't.
 
 - `tests/contract.rs` lists all of it. When you add a flag, field, code, check, tool or input on purpose, add it to the list there too.
 - Not frozen: text for people (summaries, progress, warnings, messages, hints, `--help` layout), the Rust library (owner's choice: usable, pinned by users, free to change in a minor release), the scratch repository and what's downloaded.
@@ -167,6 +178,7 @@ src/push.rs              push: Request, Mode, Ui trait, Report, run(), tracked a
 src/pull.rs              pull: first pull, tracked update, --merge
 src/status.rs            status
 src/doctor.rs            doctor: the checks, their report, the remote and host questions
+src/self_update.rs       soru self update: cargo binstall / cargo install, or the release archive (sha256, tried, renamed into place)
 src/forge.rs             host detection, web and compare links, pull requests and branch rules through gh / glab / tea
 src/case.rs              names that differ only in case: file-system probe and collision grouping
 src/names.rs             names no side touches: `.git/…`, `..`, top-level `.soru/…`
@@ -179,7 +191,7 @@ src/engine/git_cli.rs    GitCli: the Engine on the system git binary, version ch
 src/engine/native/mod.rs Native: the Engine on gix (lazy fetching, dirwalk hashing, tree editing)
 src/engine/native/wire.rs fetch (ls-refs, filtered fetch) and push (pack writer, receive-pack, report-status)
 src/engine/native/auth.rs HTTPS credentials from token variables and host CLIs
-src/update.rs            the update check behind --version (crates.io sparse index, version comparison)
+src/update.rs            the update check behind --version and self update (crates.io sparse index, version comparison)
 src/plan.rs              change counts and file lists
 src/output.rs            push, pull, status and doctor summaries
 src/exit.rs              Exit codes, error codes and Failure (message, details, hint; io, scratch, bug)
@@ -198,10 +210,12 @@ tests/hosts.rs           one round trip over a local path, smart HTTP, git daemo
 tests/props.rs           property test: a push changes the path and nothing else (real pushes)
 tests/doctor.rs          soru doctor: a healthy setup, each failure, a fake gh for branch rules, nothing moves
 tests/hints.rs           reads src/: every Failure is built with a hint
+tests/self_update.rs     soru self update through the library: the release archive and cargo paths, against a local stand-in for crates.io and GitHub
 tests/contract.rs        the frozen surface: commands, flags, JSON fields, codes, MCP tools, Action inputs, 0.x state files
 tests/fidelity.rs        v0.5: submodules, file/folder swaps, symlinks, case collisions, SHA-256, .gitattributes, LFS; compared with real git and git-lfs commits
 tests/common/mod.rs      test helpers (hermetic git, bare remotes, mirrors); also the unit tests' `testutil`
 tests/common/bin.rs      running the soru binary (integration tests only)
+tests/common/files.rs    a static-file HTTP server (crates.io's index and release downloads, for self update)
 tests/common/http.rs     a smart-HTTP server (`git http-backend` behind a tiny HTTP front, optional basic auth) and a minimal LFS batch server
 justfile                 dev commands (`just --list`)
 assets/logo/             logo files (generated; don't edit the SVGs by hand)

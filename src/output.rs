@@ -225,6 +225,27 @@ pub fn render_pull_request(pr: &crate::PullRequest) -> String {
     }
 }
 
+/// What `soru self update` prints.
+pub fn render_self_update(r: &crate::self_update::Report) -> String {
+    use crate::self_update::Status;
+    match r.status {
+        Status::Newest => format!("soru {} is the newest release\n", r.current),
+        Status::Available => format!(
+            "soru {} is out (this is {})\n  update with: soru self update ({})\n",
+            r.latest,
+            r.current,
+            r.how.as_str()
+        ),
+        Status::Updated => format!(
+            "soru: updated {} to {} with {}\n  {}\n  what's new: https://anistark.github.io/soru/docs/reference/changelog/\n",
+            r.current,
+            r.latest,
+            r.how.as_str(),
+            r.path
+        ),
+    }
+}
+
 /// The list `soru doctor` prints.
 pub fn render_doctor(r: &doctor::Report) -> String {
     let mut out = String::new();

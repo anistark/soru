@@ -37,6 +37,10 @@ $ soru --json push ./site anistark/soru@main:docs
 
 `soru --json doctor` gives `version`, `engine`, `remote`, `branch`, `path`, `dir` and `checks`: `[{"name", "status", "found", "details", "hint"}]`, with `status` being `ok`, `warning`, `failed` or `note`. A failed check makes it `ok: false` with the code `checks-failed` and exit 1. See [doctor](/docs/guides/doctor/).
 
+## Self update
+
+`soru --json self update` gives `status` (`newest`, `available` with `--check`, or `updated`), `current` (the version that ran), `latest` (the newest release), `how` (`cargo-binstall`, `cargo-install` or `release-archive`) and `path` (the soru it replaces). cargo's own output goes to stderr, so stdout stays the one object. See [updating](/docs/start/install/#updating).
+
 ## Failures
 
 ```json

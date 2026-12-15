@@ -42,6 +42,7 @@ order: 3
 | `sha256-unsupported` | The repository uses SHA-256 object ids |
 | `unsupported-server` | The server lacks something the native engine needs (protocol v2) |
 | `checks-failed` | [`soru doctor`](/docs/guides/doctor/) found something a push would fail on |
+| `update-failed` | [`soru self update`](/docs/start/install/#updating) couldn't replace soru: no release build for this machine (yet), a download that didn't match its checksum, a folder it can't write, or cargo failed. The old soru is still there |
 
 ### Exit 2
 

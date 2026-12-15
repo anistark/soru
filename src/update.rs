@@ -50,31 +50,64 @@ pub fn check(current: &str, url: &str) -> Option<String> {
 
 /// The index file at `url`, when it answers within two seconds.
 fn read(url: &str) -> Option<String> {
-    let client = reqwest::blocking::Client::builder()
+    fetch(url, Duration::from_secs(2)).ok()
+}
+
+/// The text at `url`, or why it couldn't be read.
+pub(crate) fn fetch(url: &str, timeout: Duration) -> Result<String, String> {
+    let response = client(timeout)?
+        .get(url)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| describe(&e))?;
+    response.text().map_err(|e| describe(&e))
+}
+
+/// An HTTP client that says it's soru.
+pub(crate) fn client(timeout: Duration) -> Result<reqwest::blocking::Client, String> {
+    reqwest::blocking::Client::builder()
         .user_agent(concat!(
             "soru/",
             env!("CARGO_PKG_VERSION"),
             " (https://github.com/anistark/soru)"
         ))
-        .connect_timeout(Duration::from_secs(2))
-        .timeout(Duration::from_secs(2))
+        .connect_timeout(timeout.min(Duration::from_secs(10)))
+        .timeout(timeout)
         .build()
-        .ok()?;
-    let response = client.get(url).send().ok()?.error_for_status().ok()?;
-    response.text().ok()
+        .map_err(|e| describe(&e))
+}
+
+/// A reqwest error with its causes, which carry the useful part ("connection refused").
+pub(crate) fn describe(e: &reqwest::Error) -> String {
+    let mut text = e.to_string();
+    let mut source = std::error::Error::source(e);
+    while let Some(cause) = source {
+        text.push_str(&format!(": {cause}"));
+        source = cause.source();
+    }
+    text
 }
 
 /// The newest stable, not yanked version in an index file, when it's newer than `current`.
-fn newer(current: &str, index: &str) -> Option<String> {
+pub(crate) fn newer(current: &str, index: &str) -> Option<String> {
     let current = Version::parse(current)?;
-    let latest = index
+    let latest = newest_version(index)?;
+    (latest > current).then(|| latest.to_string())
+}
+
+/// The newest stable, not yanked version in an index file. `None` when it lists none.
+pub(crate) fn newest(index: &str) -> Option<String> {
+    newest_version(index).map(|v| v.to_string())
+}
+
+fn newest_version(index: &str) -> Option<Version> {
+    index
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter(|entry| entry["yanked"] != true)
         .filter_map(|entry| Version::parse(entry["vers"].as_str()?))
         .filter(|v| !v.pre)
-        .max()?;
-    (latest > current).then(|| latest.to_string())
+        .max()
 }
 
 /// `major.minor.patch`, and whether it's a pre-release (`-…`). Build metadata (`+…`) is ignored.

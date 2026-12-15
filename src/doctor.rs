@@ -207,7 +207,7 @@ fn this_build() -> Check {
         Standing::Unknown => Check::ok("soru", version),
         Standing::Behind(latest) => {
             Check::warning("soru", format!("{version}, and {latest} is out"))
-                .hint("update with `cargo install soru --locked`")
+                .hint("update with `soru self update`")
         }
     }
 }

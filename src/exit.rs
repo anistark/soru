@@ -72,6 +72,9 @@ pub enum Code {
     UnsupportedServer,
     /// `soru doctor` found something a push would fail on.
     ChecksFailed,
+    /// `soru self update` couldn't replace soru (no release build, a bad download, a folder
+    /// it can't write, cargo failed).
+    UpdateFailed,
     // exit 2
     /// Bad arguments.
     Usage,
@@ -133,6 +136,7 @@ impl Code {
             Self::Sha256Unsupported => "sha256-unsupported",
             Self::UnsupportedServer => "unsupported-server",
             Self::ChecksFailed => "checks-failed",
+            Self::UpdateFailed => "update-failed",
             Self::Usage => "usage",
             Self::InvalidTarget => "invalid-target",
             Self::NoTarget => "no-target",
@@ -159,7 +163,7 @@ impl Code {
             Error | Network | GitMissing | Identity | MissingBranch | MissingPath
             | PathNotFolder | GaveUp | Cancelled | DeleteRefused | EmptyFolder | State
             | SignFailed | PrFailed | Lfs | Symlink | Sha256Unsupported | UnsupportedServer
-            | ChecksFailed => Exit::Error,
+            | ChecksFailed | UpdateFailed => Exit::Error,
             Usage | InvalidTarget | NoTarget | NotAFolder | NotEmpty | TracksElsewhere
             | UnknownForge | InsecureHttp => Exit::Usage,
             Conflict | Unresolved | Unmerged | PathExists | PathBlocked => Exit::Conflict,
@@ -178,7 +182,7 @@ impl Code {
     }
 
     /// Every code, for docs and tests.
-    pub const ALL: [Code; 35] = [
+    pub const ALL: [Code; 36] = [
         Self::Error,
         Self::Network,
         Self::GitMissing,
@@ -198,6 +202,7 @@ impl Code {
         Self::Sha256Unsupported,
         Self::UnsupportedServer,
         Self::ChecksFailed,
+        Self::UpdateFailed,
         Self::Usage,
         Self::InvalidTarget,
         Self::NoTarget,
