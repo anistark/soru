@@ -263,15 +263,17 @@ const DOCS: &str = "https://anistark.github.io/soru";
 fn command() -> clap::Command {
     let header = STYLES.get_header();
     let cmd = Cli::command().after_help(format!("{header}Docs:{header:#} {DOCS}"));
-    match banner() {
+    // clap drops the colours itself when they're off.
+    match banner(true) {
         Some(banner) => cmd.about(banner),
         None => cmd,
     }
 }
 
-/// "soru" in half-block pixels, with the version and tagline beside it. Only for a terminal at
-/// least 60 columns wide (going by `COLUMNS` when it's exported), so piped help stays plain.
-fn banner() -> Option<String> {
+/// "soru" in half-block pixels, with the version and tagline beside it, for `--help` and
+/// `--version`. Only for a terminal at least 60 columns wide (going by `COLUMNS` when it's
+/// exported), so piped help stays plain and scripts still read one version line.
+fn banner(colour: bool) -> Option<String> {
     if !io::stdout().is_terminal() || !io::stderr().is_terminal() {
         return None;
     }
@@ -282,9 +284,12 @@ fn banner() -> Option<String> {
     if narrow {
         return None;
     }
-    let mark = AnsiColor::Green.on_default();
-    let name = AnsiColor::Green.on_default().bold();
-    let dim = Style::new().dimmed();
+    let (mark, name, dim) = if colour {
+        let green = AnsiColor::Green.on_default();
+        (green, green.bold(), Style::new().dimmed())
+    } else {
+        (Style::new(), Style::new(), Style::new())
+    };
     let version = env!("CARGO_PKG_VERSION");
     let side = [
         format!("{name}soru{name:#} {dim}{version}{dim:#}"),
@@ -313,9 +318,7 @@ fn update_notice() {
     let Some(latest) = soru::update::available() else {
         return;
     };
-    let plain = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
-        || std::env::var("CLICOLOR").is_ok_and(|v| v == "0");
-    let (warn, literal) = if plain {
+    let (warn, literal) = if no_colour() {
         (Style::new(), Style::new())
     } else {
         (AnsiColor::Yellow.on_default().bold(), *STYLES.get_literal())
@@ -327,10 +330,21 @@ fn update_notice() {
     eprintln!("What's new: {DOCS}/docs/reference/changelog/");
 }
 
+/// `NO_COLOR` set, or `CLICOLOR=0`: what clap goes by for help.
+fn no_colour() -> bool {
+    std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
+        || std::env::var("CLICOLOR").is_ok_and(|v| v == "0")
+}
+
 fn bad_arguments(e: clap::Error) -> ExitCode {
     use clap::error::ErrorKind;
     if e.kind() == ErrorKind::DisplayVersion {
-        let _ = e.print();
+        match banner(!no_colour()) {
+            Some(banner) => println!("{banner}"),
+            None => {
+                let _ = e.print();
+            }
+        }
         update_notice();
         return Exit::Ok.into();
     }

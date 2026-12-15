@@ -56,7 +56,9 @@ $ cargo install --git https://github.com/anistark/soru
 
 ```console
 $ soru --version
-soru {{ site.version }}
+ ▄▄▄  ▄▄  ▄ ▄▄ ▄  ▄   soru {{ site.version }}
+▀▄▄  █  █ █▀   █  █   push a folder into any git repo
+▄▄▄▀ ▀▄▄▀ █    ▀▄▄█   at an exact path, without cloning it
 $ soru push --dry-run ./some-folder owner/repo:some/path
 ```
 
@@ -91,14 +93,16 @@ That writes `soru.1` and one page per command (`soru-push.1`, `soru-pull.1`, and
 
 ```console
 $ soru --version
-soru 0.9.0
+ ▄▄▄  ▄▄  ▄ ▄▄ ▄  ▄   soru 0.9.0
+▀▄▄  █  █ █▀   █  █   push a folder into any git repo
+▄▄▄▀ ▀▄▄▀ █    ▀▄▄█   at an exact path, without cloning it
 
 Update available: 0.9.0 → 1.0.0
 To update, run: cargo install soru --locked
 What's new: https://anistark.github.io/soru/docs/reference/changelog/
 ```
 
-It reads soru's entry in the crates.io index (the same file cargo reads), gives up after two seconds, and says nothing when it can't reach it. Piped or captured, `--version` prints only the version line and never touches the network. Set `SORU_NO_UPDATE_CHECK=1` to turn the check off.
+It reads soru's entry in the crates.io index (the same file cargo reads), gives up after two seconds, and says nothing when it can't reach it. Piped or captured, `--version` prints only the `soru <version>` line, without the wordmark, and never touches the network. Set `SORU_NO_UPDATE_CHECK=1` to turn the check off.
 
 ## In CI
 

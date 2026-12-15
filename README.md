@@ -55,7 +55,7 @@ Building it needs Rust 1.95 or newer.
 
 Shell completions and man pages come from soru itself: `soru completions zsh > ~/.zfunc/_soru` (also bash, fish, elvish and powershell) and `soru man --dir ~/.local/share/man/man1`. The release archives carry both.
 
-In a terminal, `soru --version` tells you when a newer release is out and how to update (`cargo install soru --locked`). Piped, it prints only the version. `SORU_NO_UPDATE_CHECK=1` turns the check off.
+In a terminal, `soru --version` shows the pixel wordmark with the version, and tells you when a newer release is out and how to update (`cargo install soru --locked`). Piped, it prints only the `soru <version>` line. `SORU_NO_UPDATE_CHECK=1` turns the check off.
 
 By default soru runs git 2.34 or newer from your `PATH`, with your git credentials (SSH keys, credential helpers). With `--engine native` it doesn't need git at all: see [Engines](#engines).
 

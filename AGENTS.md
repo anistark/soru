@@ -115,7 +115,7 @@ Summaries go to stdout (with a web link for GitHub, GitLab and Codeberg). Progre
 
 `soru completions <shell>` (clap_complete) and `soru man [<command>] [--dir <dir>]` (clap_mangen) are made from the clap definition at run time, so they can't drift from `--help`. `man` uses the plain command (no banner, no colours), one page per command named `soru-<command>.1`.
 
-**Help** (`main.rs`, `command()`): clap `STYLES` in ANSI colours, a docs link in `after_help`, and on a terminal (stdout and stderr, `COLUMNS` not under 60) the half-block wordmark replaces the `about` line. `--version` prints the plain `soru <version>` line, then (both streams a terminal, `SORU_NO_UPDATE_CHECK` unset) `update::available()` reads `https://index.crates.io/so/ru/soru` with a 2 s timeout and, for a newer stable release, adds an "Update available" notice with `cargo install soru --locked` on stderr.
+**Help** (`main.rs`, `command()`): clap `STYLES` in ANSI colours, a docs link in `after_help`, and on a terminal (stdout and stderr, `COLUMNS` not under 60) the half-block wordmark replaces the `about` line. `--version` prints the same wordmark (`banner`, with the version beside it) under the same conditions, or the plain `soru <version>` line (piped, narrow), then (both streams a terminal, `SORU_NO_UPDATE_CHECK` unset) `update::available()` reads `https://index.crates.io/so/ru/soru` with a 2 s timeout and, for a newer stable release, adds an "Update available" notice with `cargo install soru --locked` on stderr.
 
 ### Automation (v0.6)
 

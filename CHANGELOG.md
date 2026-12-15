@@ -4,6 +4,9 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Changed
+- `soru --version` in a terminal shows the pixel wordmark with the version, like the top of `soru --help`. Piped or captured, it's still the one `soru <version>` line.
+
 ## [0.9.0] - 2026-12-10
 
 The release candidate for 1.0. From this release on, the commands, flags, `--json` output, error codes and the other parts on the stability page only grow. 1.0 follows after four weeks with no breaking change needed.

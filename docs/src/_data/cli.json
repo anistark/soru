@@ -52,7 +52,7 @@
           "long": "--version",
           "short": "-V",
           "about": "Print version",
-          "detail": "One line, `soru <version>`, so scripts and package managers can read it.\n\nIn a terminal, soru then checks crates.io for a newer release and says how to update. It gives up after two seconds, stays quiet offline, and never runs when the output is piped. `SORU_NO_UPDATE_CHECK=1` turns the check off.",
+          "detail": "In a terminal, the pixel wordmark with the version beside it, as at the top of the help. Piped or captured, one line, `soru <version>`, so scripts and package managers can read it.\n\nIn a terminal, soru also checks crates.io for a newer release and says how to update. It gives up after two seconds, stays quiet offline, and never runs when the output is piped. `SORU_NO_UPDATE_CHECK=1` turns the check off.",
           "see": {
             "url": "/docs/start/install/#updating",
             "title": "Updating"
@@ -66,7 +66,9 @@
           ],
           "exit": 0,
           "lines": [
-            "soru {version}"
+            " ▄▄▄  ▄▄  ▄ ▄▄ ▄  ▄   soru {version}",
+            "▀▄▄  █  █ █▀   █  █   push a folder into any git repo",
+            "▄▄▄▀ ▀▄▄▀ █    ▀▄▄█   at an exact path, without cloning it"
           ]
         }
       ]
