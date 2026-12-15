@@ -50,11 +50,11 @@ Global options work with `push`, `pull`, `status` and `doctor`: `--engine git|na
 ## What a push prints
 
 ```console
-$ soru push ./reports anistark/soru:data/reports
-soru: fetching main from https://github.com/anistark/soru.git
+$ soru push ./reports <username>/<repo>:data/reports
+soru: fetching main from https://github.com/<username>/<repo>.git
 soru: pushed 1dcc2abe268f to main:data/reports (on top of ebb101e4c75e)
   2 added
-  https://github.com/anistark/soru/tree/main/data/reports
+  https://github.com/<username>/<repo>/tree/main/data/reports
 ```
 
 The summary goes to stdout, progress and warnings to stderr. Nothing to push is not an error: soru says the path is already up to date and exits 0.

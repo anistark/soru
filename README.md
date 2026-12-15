@@ -116,7 +116,7 @@ A push prints what changed and where it went:
 ```
 soru: pushed 1dcc2abe268f to main:data/reports (on top of ebb101e4c75e)
   2 added
-  https://github.com/anistark/soru-scratch/tree/main/data/reports
+  https://github.com/<username>/<repo>/tree/main/data/reports
 ```
 
 `.gitignore` files inside your folder are honoured. The executable bit and symlinks are kept (a symlink is pushed as a link, never followed). Nested git repositories inside the folder are left out with a warning.
