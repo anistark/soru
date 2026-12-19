@@ -148,8 +148,15 @@
   padding: clamp(1.2rem, 3vw, 3.5rem) clamp(1rem, 4vw, 5rem) 4rem;
   outline: none;
 }
-.crumb {
+.doc-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
   margin: 0 0 0.4rem;
+}
+.crumb {
+  margin: 0;
   color: var(--label);
   font-size: 0.85rem;
 }
@@ -236,10 +243,7 @@
   color: var(--fg);
 }
 .to-top {
-  display: inline-block;
   margin-top: 1.2rem;
-  color: var(--dim);
-  text-decoration: none;
 }
 
 /* ── prose ──────────────────────────────────────────────── */
@@ -277,10 +281,16 @@
   color: var(--dim);
 }
 .prose .anchor {
+  display: inline-flex;
   margin-left: 0.5rem;
   color: var(--line);
   text-decoration: none;
+  vertical-align: middle;
   opacity: 0;
+}
+.prose .anchor .icon {
+  width: 0.75em;
+  height: 0.75em;
 }
 .prose h2:hover .anchor,
 .prose h3:hover .anchor,
@@ -462,10 +472,6 @@
   display: block;
   color: var(--dim);
   font-size: 0.85rem;
-}
-.edit {
-  margin-top: 1.4rem;
-  font-size: 0.8rem;
 }
 @media (max-width: 640px) {
   .pager {

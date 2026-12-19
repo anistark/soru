@@ -51,8 +51,25 @@
   width: 100%;
   height: 100%;
 }
+/* The commit waits on top in a faint lamp light, and lights up when the push lands. */
 .plate-commit {
-  border: 2px dashed var(--line);
+  --lamp: var(--label);
+  border: 2px dashed color-mix(in srgb, var(--lamp) 55%, transparent);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--lamp) 18%, transparent), color-mix(in srgb, var(--lamp) 5%, transparent));
+  box-shadow:
+    0 0 3rem color-mix(in srgb, var(--lamp) 14%, transparent),
+    inset 0 0 2.5rem color-mix(in srgb, var(--lamp) 14%, transparent);
+}
+[data-theme="light"] .plate-commit {
+  --lamp: var(--amber);
+}
+.plate-commit > .plate-name {
+  color: color-mix(in srgb, var(--lamp) 70%, var(--dim));
+}
+.repo .plate-commit.is-on {
+  box-shadow:
+    0 0 2.5rem color-mix(in srgb, var(--green) 18%, transparent),
+    inset 0 0 2rem color-mix(in srgb, var(--green) 14%, transparent);
 }
 /* all of the listings, when an engine reads them all */
 .plate-listings {
@@ -71,12 +88,13 @@
   font-size: 0.75rem;
 }
 /* The listings step across their plate, corner to corner, and the folder comes after the
-   last of them (--depth of them, when the path is shorter). */
+   last of them (--depth of them, when the path is shorter). A deep path packs them closer. */
 .tile {
+  --step: min(13%, 90% / (var(--depth, 6) + 1));
   position: absolute;
-  left: calc(5% + var(--i) * 13%);
-  top: calc(5% + var(--i) * 13%);
-  width: 12%;
+  left: calc(5% + var(--i) * var(--step));
+  top: calc(5% + var(--i) * var(--step));
+  width: calc(var(--step) - 1%);
   aspect-ratio: 1;
   border: 2px solid var(--line);
   background: var(--bg);
@@ -95,6 +113,26 @@
 .tile:nth-child(even) .face {
   left: -110%;
   top: 220%;
+}
+/* The names sit over the plate of files, light in one theme and dark in the other, so each
+   gets a chip of the page's own colour to stay readable on either. The lower row stays a
+   full line below the upper one, so chips never cover a neighbour on the small stacks. */
+.plate-listings .tile .face {
+  padding: 0 0.25rem;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  line-height: 1.4;
+}
+.plate-listings .tile:nth-child(even) .face {
+  top: max(220%, 150% + 1.6em);
+}
+[data-crowded] .plate-listings .tile:not(.is-end) .face {
+  display: none;
+}
+/* and the files' own name moves out past the last listing's */
+.plate-files > .plate-name {
+  left: 110%;
+  bottom: -4%;
 }
 .plate-folder .tile .face {
   left: 130%;
@@ -226,17 +264,19 @@
   }
   .tile,
   .plate-commit,
+  .plate-commit > .face,
   .tile > .face {
     transition:
       background-color 0.12s,
       border-color 0.12s,
       color 0.12s,
       left 0.45s cubic-bezier(0.2, 0.8, 0.2, 1),
-      top 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+      top 0.45s cubic-bezier(0.2, 0.8, 0.2, 1),
+      box-shadow 0.12s;
   }
   .repo .is-on,
   .repo .is-on > .face {
-    transition-duration: 0.4s, 0.4s, 0.4s, 0.45s, 0.45s;
+    transition-duration: 0.4s, 0.4s, 0.4s, 0.45s, 0.45s, 0.4s;
     transition-delay: calc(var(--i, 0) * 50ms);
   }
   .repo .plate-folder .is-on,

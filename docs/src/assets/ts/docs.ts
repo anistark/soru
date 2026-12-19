@@ -1,6 +1,8 @@
-// The docs pages: the navigation drawer on narrow screens, tables that scroll sideways,
+// The docs pages: the navigation drawer on narrow screens, heading links that copy, tables that scroll sideways,
 // language labels on code blocks, and the "on this page" highlight.
 import { $, $$ } from "./dom.ts";
+import { copyText } from "./copy.ts";
+import { refreshTip } from "./tip.ts";
 
 const menuButton = $<HTMLButtonElement>('[data-action="menu"]');
 const scrim = $(".scrim");
@@ -10,6 +12,12 @@ export const menuOpen = () => document.body.hasAttribute("data-nav-open");
 export function setMenu(open: boolean): void {
   document.body.toggleAttribute("data-nav-open", open);
   menuButton?.setAttribute("aria-expanded", String(open));
+  if (menuButton) {
+    const label = open ? "Hide the docs tree" : "Show the docs tree";
+    menuButton.dataset.tip = label;
+    menuButton.setAttribute("aria-label", label);
+    refreshTip(menuButton);
+  }
   if (scrim) scrim.hidden = !open;
   if (open) $(".tree a.active, .tree a")?.focus();
   else if (document.activeElement?.closest(".sidebar")) menuButton?.focus();
@@ -49,6 +57,10 @@ export function docs(): void {
   for (const pre of $$(".prose pre[class*='language-']")) {
     const lang = /language-(\w+)/.exec(pre.className)?.[1];
     if (lang && !pre.dataset.lang) pre.dataset.lang = lang === "sh" ? "shell" : lang;
+  }
+  // A heading's link icon goes to the section and copies its address.
+  for (const a of $$<HTMLAnchorElement>(".prose .anchor")) {
+    a.addEventListener("click", () => void copyText(a, a.href, "Link copied"));
   }
   // Following a link in the drawer closes it (same-page anchors included).
   for (const a of $$(".sidebar a")) a.addEventListener("click", () => setMenu(false));

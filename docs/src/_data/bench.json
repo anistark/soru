@@ -26,6 +26,32 @@
       25.0
     ]
   },
+  "deep": {
+    "path": [
+      "linux/",
+      "drivers/",
+      "gpu/",
+      "drm/",
+      "amd/",
+      "display/",
+      "dc/",
+      "dml2_0/",
+      "dml21/",
+      "src/"
+    ],
+    "depths": [
+      1,
+      2,
+      5,
+      10
+    ],
+    "native_kb": [
+      2.6,
+      6.4,
+      11.9,
+      15.3
+    ]
+  },
   "methods": [
     {
       "id": "clone",

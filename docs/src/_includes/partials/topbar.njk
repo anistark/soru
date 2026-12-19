@@ -1,7 +1,7 @@
 {% set nav = [{ url: "/cli/", name: "cli" }, { url: "/docs/", name: "docs" }] %}
 <header class="topbar">
-  <button class="menu-btn" type="button" aria-label="open the navigation" aria-controls="sidebar" aria-expanded="false" data-action="menu">
-    <span aria-hidden="true">≡</span>
+  <button class="icon-btn menu-btn" type="button" aria-label="Show the docs tree" data-tip="Show the docs tree" aria-controls="sidebar" aria-expanded="false" data-action="menu">
+    {% icon "menu" %}
   </button>
   <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
   <a class="brand" href="/" aria-label="soru, home">
@@ -14,10 +14,10 @@
     {% for item in nav %}<a href="{{ item.url }}" {% if page.url.startsWith(item.url) %}class="active" aria-current="{{ 'page' if page.url == item.url else 'true' }}"{% endif %}>{{ item.name }}</a>{% endfor %}
   </nav>
   <div class="top-actions">
-    <button class="icon-btn" type="button" data-action="search" aria-label="search" title="search (/ or ⌘K)">
+    <button class="icon-btn" type="button" data-action="search" aria-label="Search the docs" data-tip="Search the docs" data-tip-key="/" aria-keyshortcuts="/ Meta+K">
       {% icon "search" %}
     </button>
-    <button class="icon-btn" type="button" data-action="theme" aria-label="switch between dark and light" title="switch theme">
+    <button class="icon-btn" type="button" data-action="theme" aria-label="Switch between dark and light" data-tip="Switch between dark and light">
       <span class="theme-dark">{% icon "moon" %}</span><span class="theme-light">{% icon "sun" %}</span>
     </button>
   </div>

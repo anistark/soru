@@ -1,9 +1,10 @@
-// The site's markdown: heading anchors, ```console blocks as terminal sessions, and external
+// The site's markdown: heading anchors (a link icon that copies the section's address), ```console blocks as terminal sessions, and external
 // links in a new tab.
 import markdownIt from "markdown-it";
 import anchor from "markdown-it-anchor";
 
 import { slugify } from "./html.ts";
+import { icons } from "./icons.ts";
 import { terminal } from "./terminal.ts";
 
 export function markdown() {
@@ -11,10 +12,11 @@ export function markdown() {
     slugify,
     level: [2, 3],
     permalink: anchor.permalink.linkInsideHeader({
-      symbol: "#",
+      symbol: icons.link,
       placement: "after",
       class: "anchor",
       ariaHidden: true,
+      renderAttrs: () => ({ "data-tip": "Copy a link to this section" }),
     }),
   });
 

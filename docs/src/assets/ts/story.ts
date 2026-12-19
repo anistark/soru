@@ -1,7 +1,7 @@
 // The rest of the landing page's story: "why now" (what a day of runs downloads), and the
 // proof (a way's row and its shot on the target light up together).
-import { $, $$ } from "./dom.ts";
-import { bench } from "./draw.ts";
+import { $, $$, reducedMotion } from "./dom.ts";
+import { bench, clamp, ease } from "./draw.ts";
 import { count } from "./motion.ts";
 
 const RUNS = [1, 10, 50, 100, 250, 500, 1000];
@@ -17,38 +17,75 @@ function size(kb: number): string {
   return `${+kb.toPrecision(3)} ${units[unit]}`;
 }
 
-/** One box per run: a whole repository each on one side, a folder each on the other. */
+/** A day of runs: the clones as one cube, which shrinks to what soru downloads for the same
+ *  runs. The cube is to scale by volume at every frame, and the number under it is the size
+ *  it stands for: both go down the same log scale together. */
 function runs(): void {
   const stage = $("[data-runs]");
   if (!stage) return;
   const data = bench();
   const dial = $<HTMLInputElement>("input", stage)!;
+  const figure = $("[data-squeeze]", stage)!;
   const read = Object.fromEntries($$("[data-read]", stage).map((el) => [el.dataset.read!, el]));
-  const folder = data.soru.native_kb[data.soru.native_kb.length - 1];
-  let shown = 0;
-  let stop = () => {};
-  // Moving the dial changes only the difference: new boxes pop in as a ripple (css), extra
-  // ones go, and the numbers count to their new values.
-  const update = () => {
-    const runs = RUNS[Number(dial.value)];
-    for (const boxes of $$("[data-boxes]", stage)) {
-      while (boxes.childElementCount > runs) boxes.lastElementChild?.remove();
-      for (let i = boxes.childElementCount; i < runs; i++) {
-        const box = document.createElement("i");
-        box.style.animationDelay = `${Math.round(((i - shown) / Math.max(1, runs - shown)) * 450)}ms`;
-        boxes.append(box);
-      }
-    }
-    stop();
-    stop = count(shown, runs, 500, (value) => {
-      read.runs.textContent = Math.round(value).toLocaleString("en");
-      read["runs-clone"].textContent = size(value * data.clone.mb * 1000);
-      read["runs-soru"].textContent = size(value * folder);
-    });
-    shown = runs;
+  const clone = data.clone.mb * 1000; // KB a run, cloning
+  const folder = data.soru.native_kb[data.soru.native_kb.length - 1]; // KB a run, with soru
+  const ratio = clone / folder;
+  const HOLD = 700;
+  const SHRINK = 1800;
+  let shown = RUNS[Number(dial.value)];
+  let stopCount = () => {};
+  let frame = 0;
+
+  /** `t` 0 is the clones, 1 is soru's download, for `n` runs. */
+  const show = (t: number, n: number) => {
+    figure.style.setProperty("--k", String(Math.pow(ratio, -t / 3)));
+    figure.style.setProperty("--t", String(t));
+    figure.classList.toggle("is-shrunk", t > 0);
+    read["runs-size"].textContent = size(n * clone * Math.pow(ratio, -t));
+    read["runs-what"].textContent = t > 0 ? "with soru" : "cloned";
+    read["runs-note"].textContent =
+      t > 0
+        ? `The dashed cube is ${size(n * clone)} of clones, ${Math.round(ratio).toLocaleString("en")} times as much, drawn to scale by volume.`
+        : `${n.toLocaleString("en")} ${n === 1 ? "clone" : "clones"} of the Linux kernel.`;
   };
-  dial.addEventListener("input", update);
-  update();
+
+  const play = (n: number) => {
+    cancelAnimationFrame(frame);
+    if (reducedMotion) {
+      show(1, n);
+      return;
+    }
+    const start = performance.now();
+    const tick = (now: number) => {
+      const t = ease(clamp((now - start - HOLD) / SHRINK));
+      show(t, n);
+      if (t < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+  };
+
+  // Moving the dial counts to the new number of runs and plays it again.
+  dial.addEventListener("input", () => {
+    const n = RUNS[Number(dial.value)];
+    stopCount();
+    stopCount = count(shown, n, 500, (value) => {
+      read.runs.textContent = Math.round(value).toLocaleString("en");
+    });
+    shown = n;
+    play(n);
+  });
+
+  // The end state until the act is on screen, then it plays once.
+  show(1, shown);
+  const seen = new IntersectionObserver(
+    (entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      seen.disconnect();
+      play(shown);
+    },
+    { threshold: 0.6 },
+  );
+  seen.observe(figure);
 }
 
 function proof(): void {

@@ -10,8 +10,11 @@ import { lostPath, typeDemo } from "./ts/pages.ts";
 import { race } from "./ts/race.ts";
 import { openSearch } from "./ts/search.ts";
 import { story } from "./ts/story.ts";
-import { toggleTheme } from "./ts/theme.ts";
+import { labelTheme, toggleTheme } from "./ts/theme.ts";
+import { tips } from "./ts/tip.ts";
 
+tips();
+labelTheme();
 docs();
 copyButtons();
 field();

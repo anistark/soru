@@ -8,8 +8,9 @@
 // Both soru lanes then drop the folder in and add a commit. The files stay as they were.
 //
 // Time runs `data-speed` times faster than it was measured, the same in every lane, so soru
-// really is done that much sooner. The picker sets how deep the path is, with the
-// benchmark's own figure for each depth.
+// really is done that much sooner. The picker sets how deep the path is, along one of the
+// deepest paths in the repository (`bench.deep`), with the benchmark's own figure for each
+// depth.
 import { $, $$, reducedMotion, root } from "./dom.ts";
 import { bench, clamp, dots, fit, palette } from "./draw.ts";
 
@@ -25,6 +26,7 @@ function pieces(lane: HTMLElement) {
   };
 }
 
+const listings = (n: number) => `${n} folder ${n === 1 ? "listing" : "listings"}`;
 const size = (kb: number) => (kb >= 1000 ? `${+(kb / 1000).toFixed(1)} MB` : `${kb.toFixed(1)} KB`);
 
 export function race(): void {
@@ -74,17 +76,27 @@ export function race(): void {
     ctx.drawImage(quiet, 0, 0);
     const rows = Math.round(them.files.height * cloned);
     if (rows > 0) ctx.drawImage(hot, 0, 0, them.files.width, rows, 0, 0, them.files.width, rows);
-    them.listings.forEach((tile, i) => tile.classList.toggle("is-on", cloned * them.listings.length > i));
+    // A deep path names only its first and last listing: the act's first line spells it out.
+    for (const lane of [them, ...ours]) {
+      lane.lane.toggleAttribute("data-crowded", deep > 6);
+      lane.listings.forEach((tile, i) => tile.classList.toggle("is-end", i === 0 || i === deep - 1));
+    }
+    them.lane.style.setProperty("--depth", String(deep));
+    $(".plate-name", them.plate)!.textContent = listings(deep);
+    them.listings.forEach((tile, i) => {
+      tile.hidden = i >= deep;
+      tile.classList.toggle("is-on", cloned * deep > i);
+    });
     them.commit.classList.toggle("is-on", cloned > 0);
     read["clone-size"].textContent = `${Math.round(cloned * data.clone.mb)} MB`;
     read["clone-time"].textContent = `${Math.round(cloned * data.clone.seconds)} s`;
 
     // soru: the listings, then the folder and its commit.
     for (const lane of ours) {
-      const kb = lane.every ? data.soru.git_mb * 1000 : data.soru.native_kb[deep - 1];
+      const kb = lane.every ? data.soru.git_mb * 1000 : data.deep.native_kb[data.deep.depths.indexOf(deep)];
       lane.lane.style.setProperty("--depth", String(deep));
       lane.plate.classList.toggle("is-on", lane.every && pushed > 0);
-      if (!lane.every) $(".plate-name", lane.plate)!.textContent = `${deep} folder ${deep === 1 ? "listing" : "listings"}`;
+      if (!lane.every) $(".plate-name", lane.plate)!.textContent = listings(deep);
       lane.listings.forEach((tile, i) => {
         tile.hidden = i >= deep;
         tile.classList.toggle("is-on", pushed * deep > i);
@@ -96,7 +108,7 @@ export function race(): void {
       read[`${lane.name}-ratio`].textContent = cloned >= 1 ? `${Math.round((data.clone.mb * 1000) / kb).toLocaleString("en")} times less` : "";
     }
     // The path being pushed to, as soru's target would spell it.
-    read.path.textContent = [...data.path.slice(1, deep), data.folder].join("").replace(/\/$/, "");
+    read.path.textContent = [...data.deep.path.slice(1, deep), data.folder].join("").replace(/\/$/, "");
 
     if (cloned < 1) frame = requestAnimationFrame(draw);
   }

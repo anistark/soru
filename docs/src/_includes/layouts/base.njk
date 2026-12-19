@@ -30,6 +30,7 @@
   {% include "partials/topbar.njk" %}
   {{ content | safe }}
   {% include "partials/search.njk" %}
+  <template id="copy-icons"><span class="when-idle">{% icon "copy" %}</span><span class="when-done">{% icon "check" %}</span></template>
   <script type="module" src="/assets/main.js"></script>
 </body>
 </html>

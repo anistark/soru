@@ -11,6 +11,8 @@ export type Bench = {
   folder: string;
   clone: { mb: number; seconds: number };
   soru: { seconds: number; git_mb: number; native_kb: number[] };
+  /** a deeper path for the race: the native engine's download at each of a few depths */
+  deep: { path: string[]; depths: number[]; native_kb: number[] };
 };
 
 export const bench = () => JSON.parse($("[data-bench]")!.dataset.bench!) as Bench;

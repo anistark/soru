@@ -13,6 +13,17 @@ function pixels(n: number, on: (x: number, y: number) => boolean): string {
 
 const dist = (x: number, y: number, cx: number, cy: number) => Math.hypot(x - cx, y - cy);
 
+/** A pixel icon drawn as rows of text, `#` for a lit cell. */
+const drawn = (rows: string[]) => pixels(rows.length, (x, y) => rows[Math.floor(y)]?.[Math.floor(x)] === "#");
+
+/** How far (x, y) is from the segment a–b. */
+function toSegment(x: number, y: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+}
+
 /** A brand's mark from Simple Icons (CC0), on its 24 grid and unmodified. */
 const brand = (d: string) =>
   `<svg class="icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="${d}"/></svg>`;
@@ -37,6 +48,99 @@ export const icons: Record<string, string> = {
     if (r < 4.5 || r > 6.6) return false;
     const a = (Math.atan2(y - 7, x - 7) * 180) / Math.PI + 360;
     return a % 45 < 9 || a % 45 > 36;
+  }),
+  // two sheets, one over the other: copy to the clipboard
+  copy: drawn([
+    "..............",
+    ".########.....",
+    ".#......#.....",
+    ".#......#.....",
+    ".#...########.",
+    ".#...#......#.",
+    ".#...#......#.",
+    ".#...#......#.",
+    ".#####......#.",
+    ".....#......#.",
+    ".....#......#.",
+    ".....#......#.",
+    ".....########.",
+    "..............",
+  ]),
+  // a tick: copied
+  check: drawn([
+    "..............",
+    "..............",
+    "...........##.",
+    "..........###.",
+    ".........###..",
+    "........###...",
+    ".##....###....",
+    ".###..###.....",
+    "..######......",
+    "...####.......",
+    "....##........",
+    "..............",
+    "..............",
+    "..............",
+  ]),
+  // three bars: the docs tree on narrow screens
+  menu: drawn([
+    "..............",
+    "..............",
+    ".############.",
+    ".############.",
+    "..............",
+    "..............",
+    ".############.",
+    ".############.",
+    "..............",
+    "..............",
+    ".############.",
+    ".############.",
+    "..............",
+    "..............",
+  ]),
+  // an arrow up to a line: back to the top
+  top: drawn([
+    "..............",
+    ".############.",
+    "..............",
+    "......##......",
+    ".....####.....",
+    "....######....",
+    "...##.##.##...",
+    "......##......",
+    "......##......",
+    "......##......",
+    "......##......",
+    "......##......",
+    "......##......",
+    "..............",
+  ]),
+  // a pencil, point down to the left: edit this page
+  edit: drawn([
+    "..............",
+    "..........###.",
+    "..........##..",
+    "........##....",
+    ".......###....",
+    "......###.....",
+    ".....###......",
+    "....###.......",
+    "...###........",
+    "..###.........",
+    ".##...........",
+    ".#............",
+    "..............",
+    "..............",
+  ]),
+  // two links of a chain: a link to this section
+  link: pixels(14, (x, y) => {
+    const ring = (ax: number, ay: number, bx: number, by: number) => {
+      const d = toSegment(x, y, ax, ay, bx, by);
+      return d >= 1.75 && d <= 3.05;
+    };
+    return ring(3.9, 10.1, 6.2, 7.8) || ring(7.8, 6.2, 10.1, 3.9);
   }),
   x: brand(
     "M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z",

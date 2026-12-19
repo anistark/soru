@@ -12,7 +12,6 @@ description: "soru pushes a folder into any Git repo at an exact path, without c
    towards the pointer and drifting as you scroll (ts/depth.ts).
    Every number comes from _data/bench.json, which holds the benchmarks page's figures. #}
 {% from "partials/stack.njk" import stack %}
-{% set deepest = bench.soru.native_kb | last %}
 <canvas class="field" data-field data-bench="{{ bench | dump }}" aria-hidden="true"></canvas>
 
 <section class="hero" data-scene="hero">
@@ -33,29 +32,35 @@ description: "soru pushes a folder into any Git repo at an exact path, without c
 
 <section id="difference" class="act" data-scene="after" data-parallax>
   <h2>Same job, three ways.</h2>
-  <p class="brief">Put a folder at <code>{{ bench.repo }}:<span data-read="path">{{ bench.folder }}</span></code></p>
+  <p class="brief">Put a folder at <code>{{ bench.repo }}:<span data-read="path">{{ (bench.deep.path.slice(1).join("") + bench.folder) | replace(r/\/$/, "") }}</span></code></p>
   <div class="race" data-race data-speed="15">
     <figure class="lane lane-them">
       <figcaption>git clone, copy, commit, push</figcaption>
-      <div data-far>{{ stack(bench, "clone") }}</div>
+      <div data-far>{{ stack(bench, "clone", null, bench.deep.path) }}</div>
       <p class="lane-read"><b class="pixel" data-read="clone-size">{{ bench.clone.mb }} MB</b><span data-read="clone-time">{{ bench.clone.seconds }} s</span></p>
     </figure>
     <figure class="lane lane-us">
       <figcaption>soru push, on your system git</figcaption>
-      <div data-far>{{ stack(bench, "git", "all " + (bench.folders | thousands) + " listings") }}</div>
+      <div data-far>{{ stack(bench, "git", "all " + (bench.folders | thousands) + " listings", bench.deep.path) }}</div>
       <p class="lane-read"><b class="pixel" data-read="git-size">{{ bench.soru.git_mb }} MB</b><span data-read="git-time">{{ bench.soru.seconds }} s</span><span class="lane-ratio" data-read="git-ratio"></span></p>
     </figure>
     <figure class="lane lane-us">
       <figcaption>soru push, on the built-in engine</figcaption>
-      <div data-far>{{ stack(bench, "native") }}</div>
-      <p class="lane-read"><b class="pixel" data-read="native-size">{{ deepest }} KB</b><span data-read="native-time">{{ bench.soru.seconds }} s</span><span class="lane-ratio" data-read="native-ratio"></span></p>
+      <div data-far>{{ stack(bench, "native", null, bench.deep.path) }}</div>
+      <p class="lane-read"><b class="pixel" data-read="native-size">{{ bench.deep.native_kb | last }} KB</b><span data-read="native-time">{{ bench.soru.seconds }} s</span><span class="lane-ratio" data-read="native-ratio"></span></p>
     </figure>
     <div class="race-controls">
       <button class="run" type="button" data-run><span class="run-icon">{% icon "play" %}</span>Run all three</button>
-      <p class="picker depths" role="group" aria-label="how deep the path is">
-        <span>Folders deep</span>
-        {% for kb in bench.soru.native_kb %}<button type="button" style="--d: {{ loop.index0 }}" data-depth="{{ loop.index }}" aria-pressed="{{ 'true' if loop.last else 'false' }}">{{ loop.index }}</button>{% endfor %}
-      </p>
+      <div class="picker depths" role="group" aria-labelledby="depths-label">
+        <span class="picker-label" id="depths-label">Folders deep</span>
+        <span class="segments">
+          {%- for deep in bench.deep.depths %}
+          {%- set at = bench.deep.path.slice(1, deep).join("") + bench.folder %}
+          {%- set tip = bench.folder + " at the top of the repository" if deep == 1 else at %}
+          <button type="button" data-depth="{{ deep }}" aria-pressed="{{ 'true' if loop.last else 'false' }}" aria-label="{{ deep }} deep: {{ tip }}" data-tip="{{ tip }}">{{ deep }}</button>
+          {%- endfor %}
+        </span>
+      </div>
     </div>
     <p class="race-result dim">Shown 15 times faster than it happened.</p>
   </div>
@@ -69,13 +74,17 @@ description: "soru pushes a folder into any Git repo at an exact path, without c
       <span><output class="pixel" data-read="runs">100</output> runs a day</span>
       <input type="range" min="0" max="6" step="1" value="3" aria-label="runs a day">
     </label>
-    <figure class="pile pile-them">
-      <div class="scene3d" data-far><div class="stack boxes" data-boxes aria-hidden="true"></div></div>
-      <figcaption><b class="pixel" data-read="runs-clone"></b> cloned</figcaption>
-    </figure>
-    <figure class="pile pile-us">
-      <div class="scene3d" data-far><div class="stack boxes" data-boxes aria-hidden="true"></div></div>
-      <figcaption><b class="pixel" data-read="runs-soru"></b> with soru</figcaption>
+    <figure class="squeeze" data-squeeze>
+      <div class="scene3d" data-far>
+        <div class="stack floor" aria-hidden="true">
+          <div class="cube cube-ghost"><i class="top"></i><i class="side side-a"></i><i class="side side-b"></i><i class="side side-c"></i><i class="side side-d"></i></div>
+          <div class="cube cube-solid" data-cube><i class="top"></i><i class="side side-a"></i><i class="side side-b"></i><i class="side side-c"></i><i class="side side-d"></i></div>
+        </div>
+      </div>
+      <figcaption>
+        <span class="squeeze-read"><b class="pixel" data-read="runs-size">{{ ((bench.soru.native_kb | last) * 100 / 1000) }} MB</b><span data-read="runs-what">with soru</span></span>
+        <span class="squeeze-note" data-read="runs-note">The dashed cube is {{ bench.clone.mb * 100 / 1000 }} GB of clones, drawn to scale by volume.</span>
+      </figcaption>
     </figure>
   </div>
 </section>
