@@ -4,6 +4,9 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 
 ## [Unreleased]
 
+### Fixed
+- A relative path as the remote (`soru push ./reports ./site.git@main:data/reports`) works on the default git engine too. It's taken from the folder you run soru in, as the native engine already did, and a tracked folder saves it as an absolute path, so later commands work from anywhere.
+
 ## [0.9.1] - 2026-12-15
 
 soru can now update itself. Everything here only adds to what 0.9.0 froze.

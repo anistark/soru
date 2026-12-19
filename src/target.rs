@@ -84,6 +84,42 @@ impl fmt::Display for Target {
     }
 }
 
+impl Target {
+    /// The same target with a relative local path as its remote made absolute against the
+    /// current folder. git runs inside soru's scratch repository, so `./repo.git` would be
+    /// looked up there instead of where the command ran.
+    pub fn anchored(mut self) -> Self {
+        self.remote = anchor_remote(&self.remote);
+        self
+    }
+}
+
+/// A remote that is a relative local path, made absolute against the current folder. URLs,
+/// `host:path` addresses and absolute paths come back as they are.
+pub fn anchor_remote(remote: &str) -> String {
+    if !is_relative_path(remote) {
+        return remote.to_string();
+    }
+    match std::path::absolute(remote) {
+        Ok(path) => path.to_string_lossy().into_owned(),
+        Err(_) => remote.to_string(),
+    }
+}
+
+/// Git's rule for a local path: no `scheme://`, and no `:` before the first `/` (that would be
+/// an scp-like `host:path`).
+fn is_relative_path(remote: &str) -> bool {
+    if remote.contains("://") {
+        return false;
+    }
+    if let Some(colon) = remote.find(':')
+        && remote.find('/').is_none_or(|slash| colon < slash)
+    {
+        return false;
+    }
+    !std::path::Path::new(remote).is_absolute()
+}
+
 /// Parse with `owner/repo` expanding to GitHub.
 #[cfg(test)]
 pub fn parse(input: &str) -> Result<Target, TargetError> {
@@ -201,6 +237,7 @@ fn normalize_path(raw: &str) -> Result<String, TargetError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn ok(input: &str) -> (String, Option<String>, String) {
         let t = parse(input).unwrap_or_else(|e| panic!("{input}: {e}"));
@@ -232,6 +269,36 @@ mod tests {
         assert_eq!(
             ok("anistark/soru.git:x").0,
             "https://github.com/anistark/soru.git"
+        );
+    }
+
+    #[test]
+    fn relative_local_remotes_are_anchored() {
+        let here = std::env::current_dir().unwrap();
+        for relative in ["./repo.git", "../up/repo.git", "a/b/repo.git"] {
+            let anchored = anchor_remote(relative);
+            assert!(
+                Path::new(&anchored).is_absolute(),
+                "{relative} -> {anchored}"
+            );
+            assert!(anchored.starts_with(here.to_str().unwrap()), "{anchored}");
+            assert!(anchored.ends_with("repo.git"), "{anchored}");
+        }
+        for kept in [
+            "/srv/git/repo.git",
+            "file:///srv/git/repo.git",
+            "https://github.com/anistark/soru.git",
+            "ssh://git@example.com/repo.git",
+            "git@github.com:anistark/soru.git",
+            "host:dir/repo.git",
+        ] {
+            assert_eq!(anchor_remote(kept), kept);
+        }
+        let t = parse("./repo.git@main:docs").unwrap().anchored();
+        assert!(Path::new(&t.remote).is_absolute());
+        assert_eq!(
+            (t.branch.as_deref(), t.path.as_str()),
+            (Some("main"), "docs")
         );
     }
 

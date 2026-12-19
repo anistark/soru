@@ -246,7 +246,7 @@ pub fn push(opts: &PushOptions, ui: &mut dyn Ui) -> Result<Pushed> {
         target,
         state,
         elsewhere,
-    } = resolve(dir, opts.target.clone())?;
+    } = resolve(dir, opts.target.clone().map(Target::anchored))?;
     if let Some(saved) = &elsewhere {
         ui.info(&format!(
             "{} tracks {saved}; pushing to {target} without changing that",
@@ -399,7 +399,7 @@ pub struct PullOptions {
 /// Download a folder, or bring upstream's changes into a tracked one. The report may hold
 /// files left in conflict: see [`pull::Report::problem`].
 pub fn pull(opts: &PullOptions, ui: &mut dyn Ui) -> Result<pull::Report> {
-    let given = opts.target.clone();
+    let given = opts.target.clone().map(Target::anchored);
     let dir = match (&opts.dir, &given) {
         (Some(d), _) => d.clone(),
         (None, Some(t)) if state::load_config(Path::new("."))?.is_some_and(|c| c.matches(t)) => {
@@ -485,7 +485,7 @@ pub fn doctor(opts: &DoctorOptions, ui: &mut dyn Ui) -> Result<doctor::Report> {
         },
     };
     let (dir, target) = match (&opts.target, &opts.dir) {
-        (Some(target), _) => (None, Some(target.clone())),
+        (Some(target), _) => (None, Some(target.clone().anchored())),
         (None, Some(dir)) if !dir.is_dir() => return Err(not_a_folder(dir)),
         (None, Some(dir)) => {
             let saved = state::load_config(dir)?.map(|c| c.target());

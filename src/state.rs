@@ -33,17 +33,20 @@ pub struct Config {
 }
 
 impl Config {
+    /// The saved target. A relative local path saved by an older soru is taken from the current
+    /// folder, as the native engine always did; the next push or pull saves it absolute.
     pub fn target(&self) -> Target {
         Target {
             remote: self.remote.clone(),
             branch: Some(self.branch.clone()),
             path: self.path.clone(),
         }
+        .anchored()
     }
 
     /// Whether `target` names this config's place. A target without a branch matches any.
     pub fn matches(&self, target: &Target) -> bool {
-        self.remote == target.remote
+        crate::target::anchor_remote(&self.remote) == crate::target::anchor_remote(&target.remote)
             && self.path == target.path
             && target.branch.as_ref().is_none_or(|b| *b == self.branch)
     }
@@ -318,5 +321,24 @@ mod tests {
         t.branch = None;
         t.path = "elsewhere".into();
         assert!(!c.matches(&t));
+    }
+
+    /// A relative path saved by an older soru reads from the current folder, and matches the
+    /// same place given either way.
+    #[test]
+    fn a_saved_relative_remote_is_anchored() {
+        let c = Config {
+            remote: "./remote.git".into(),
+            ..config()
+        };
+        let t = c.target();
+        assert!(Path::new(&t.remote).is_absolute(), "{}", t.remote);
+        assert!(c.matches(&t));
+        let given = Target {
+            remote: "./remote.git".into(),
+            branch: None,
+            path: c.path.clone(),
+        };
+        assert!(c.matches(&given));
     }
 }

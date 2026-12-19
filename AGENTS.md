@@ -147,6 +147,7 @@ Summaries go to stdout (with a web link for GitHub, GitLab and Codeberg). Progre
 - `<path>` is everything after the **last** `:`, trimmed of surrounding `/`. Not empty; no empty, `.`, `..` or `.git` segments; no backslashes or control characters.
 - The branch separator is the **first `@` whose prefix (with any `scheme://` removed) contains a `/`**. This skips `git@` / `user@` and allows `/` in branch names.
 - `owner/repo` with no scheme, user or host expands to `https://<host>/owner/repo.git`, where `<host>` is `SORU_DEFAULT_HOST` (default `github.com`).
+- A relative local path as the remote (no `scheme://`, no `:` before the first `/`) is made absolute against the current folder (`Target::anchored`, `target::anchor_remote`) where the library first takes a target (`push`, `pull`, `doctor`) and when it reads a saved one (`Config::target`, `Config::matches`). git runs inside the scratch repository, so `./repo.git` would otherwise be looked up there. New saves are absolute.
 - The remote must contain a `/` after stripping the scheme, so `git@github.com:owner/repo` (forgot the `:path`) is reported as a missing path.
 - A branch can't be empty, start with `-`, contain `..` or whitespace; git's `check-ref-format` checks the rest.
 

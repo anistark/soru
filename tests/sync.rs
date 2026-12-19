@@ -406,3 +406,48 @@ fn pull_keeps_the_executable_bit_and_symlinks() {
         status.stdout
     );
 }
+
+/// A relative path as the remote is taken from where soru runs (git runs in a scratch
+/// repository, so it once looked there), and saved absolute: the folder works from anywhere.
+#[test]
+fn a_relative_path_is_the_remote() {
+    let (remote, mirror, _) = shared();
+    let parent = remote.dir.parent().unwrap();
+    let work = TempDir::new("relative");
+    write(&work.join("reports/new.txt"), "new\n");
+    let reports = work.join("reports");
+    soru_in(
+        parent,
+        &["push", p(&reports), "./remote.git@main:data/fresh"],
+    )
+    .ok();
+    assert_eq!(mirror.show("main", "data/fresh/new.txt"), "new\n");
+    assert_eq!(mirror.show("main", "data/reports/keep.txt"), "keep\n");
+
+    let config = read(&reports.join(".soru/config.toml"));
+    let saved = config
+        .lines()
+        .find_map(|l| l.strip_prefix("remote = \""))
+        .and_then(|l| l.strip_suffix('"'))
+        .expect("a saved remote");
+    assert!(Path::new(saved).is_absolute(), "{config}");
+    assert_eq!(
+        fs::canonicalize(saved).unwrap(),
+        fs::canonicalize(&remote.dir).unwrap()
+    );
+
+    let status = soru_in(work.path(), &["status", "reports"]);
+    status.ok();
+    assert!(status.stdout.contains("in sync"), "{}", status.all());
+
+    soru_in(
+        parent,
+        &[
+            "pull",
+            "./remote.git@main:data/fresh",
+            p(&work.join("copy")),
+        ],
+    )
+    .ok();
+    assert_eq!(read(&work.join("copy/new.txt")), "new\n");
+}
