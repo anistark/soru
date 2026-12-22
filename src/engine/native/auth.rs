@@ -1,4 +1,5 @@
 //! Credentials for the native engine, asked for only when the host wants them (an HTTP 401).
+//! The git engine uses the token variables too, when git has no login of its own.
 //!
 //! In order: `SORU_TOKEN`, the host's own token variable (`GH_TOKEN`, `GITLAB_TOKEN`, …), then
 //! the host CLI's login (`gh auth token`, `glab config get token`). SSH remotes don't come
@@ -70,6 +71,38 @@ pub fn credentials_for(url: &str) -> Option<(String, String)> {
         .ok()
         .and_then(|u| u.user().map(String::from));
     Auth::new(url).credentials(user.as_deref())
+}
+
+/// A login from a token variable, for the git engine.
+pub(crate) struct TokenLogin {
+    /// The only place it may go: `https://<host>[:<port>]`.
+    pub scope: String,
+    /// The variable it came from.
+    pub variable: &'static str,
+    pub username: String,
+    pub token: String,
+}
+
+/// The login a token variable gives for `remote`. HTTPS only: a token never goes over plain
+/// `http://`.
+pub(crate) fn token_login(remote: &str) -> Option<TokenLogin> {
+    let url = gix::url::parse(gix::bstr::BStr::new(remote)).ok()?;
+    if url.scheme != gix::url::Scheme::Https {
+        return None;
+    }
+    let auth = Auth::new(remote);
+    let host = auth.host.as_deref()?;
+    let (variable, token, implied) = variables(auth.forge, host)
+        .into_iter()
+        .find_map(|(var, user)| token_from_env(var).map(|token| (var, token, user)))?;
+    let (username, token) = login(auth.forge, url.user().or(implied), token);
+    let port = url.port.map(|p| format!(":{p}")).unwrap_or_default();
+    Some(TokenLogin {
+        scope: format!("https://{host}{port}"),
+        variable,
+        username,
+        token,
+    })
 }
 
 /// Where credentials for `remote` would come from, by name and never by value: the first
@@ -190,6 +223,18 @@ mod tests {
             ["SORU_TOKEN", "GITLAB_TOKEN", "CI_JOB_TOKEN"]
         );
         assert_eq!(names(None, "git.example.com"), ["SORU_TOKEN"]);
+    }
+
+    #[test]
+    fn a_token_is_for_https_only() {
+        // Whatever the environment holds, these never get a login.
+        for remote in [
+            "http://github.com/o/r",
+            "git@github.com:o/r",
+            "file:///srv/r.git",
+        ] {
+            assert!(token_login(remote).is_none(), "{remote}");
+        }
     }
 
     #[test]

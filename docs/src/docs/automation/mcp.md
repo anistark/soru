@@ -49,4 +49,4 @@ soru speaks the current protocol (2026-07-28: `server/discover`, the version in 
 
 ## Credentials
 
-The server runs with the environment it was started in: git's credentials for the git engine, token variables or your `gh` / `glab` login for the native engine. See [Engines](/docs/guides/engines/#credentials-on-the-native-engine).
+The server runs with the environment it was started in: git's credentials for the git engine, then a token variable such as `GH_TOKEN`; token variables or your `gh` / `glab` login for the native engine. See [Engines](/docs/guides/engines/#credentials-on-the-git-engine).

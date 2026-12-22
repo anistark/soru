@@ -10,6 +10,7 @@
 //! - Pushes always run with `-c push.negotiate=false`, which fails against a shallow, blobless
 //!   repository otherwise.
 
+use std::cell::Cell;
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
@@ -17,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use super::native::auth::{self, TokenLogin};
 use super::{
     Change, ChangeKind, CommitSpec, DirTree, EMPTY_TREE, Engine, Entry, Fetched, Files, Kind, Oid,
     PushOutcome, Scratch, Update,
@@ -50,6 +52,31 @@ const GIT_LOCATION_VARS: &[&str] = &[
     "GIT_PREFIX",
     "GIT_CEILING_DIRECTORIES",
 ];
+
+/// Stops every question git could ask about a login. git asks through an askpass program
+/// (GIT_ASKPASS, then core.askPass, then SSH_ASKPASS) before the terminal: an empty GIT_ASKPASS
+/// skips all three, and GIT_TERMINAL_PROMPT=0 the terminal. Git Credential Manager has its own
+/// switch.
+const NO_QUESTIONS: [(&str, &str); 3] = [
+    ("GIT_TERMINAL_PROMPT", "0"),
+    ("GIT_ASKPASS", ""),
+    ("GCM_INTERACTIVE", "never"),
+];
+
+/// A credential helper that answers with the token soru passes in the environment, so the
+/// token is never in a command line.
+const TOKEN_HELPER: &str = "!f() { test \"$1\" = get && printf 'username=%s\\npassword=%s\\n' \
+                            \"$SORU_HELPER_USERNAME\" \"$SORU_HELPER_PASSWORD\"; }; f";
+
+/// Whether the token from the environment is in play (see [`GitCli::remote_output`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TokenUse {
+    /// git's own logins have been enough so far.
+    Spare,
+    InUse,
+    /// The host turned it down.
+    Refused,
+}
 
 /// Check that git is installed and new enough. Returns its version.
 pub fn check_version() -> Result<(u32, u32, u32)> {
@@ -99,6 +126,11 @@ pub struct GitCli {
     git_dir: PathBuf,
     index: PathBuf,
     extra_env: Vec<(OsString, OsString)>,
+    /// The login a token variable gives, for when git has none.
+    token: Option<TokenLogin>,
+    token_use: Cell<TokenUse>,
+    /// Set by `never_prompt`.
+    quiet: bool,
 }
 
 impl GitCli {
@@ -112,6 +144,9 @@ impl GitCli {
             git_dir,
             scratch,
             extra_env: Vec::new(),
+            token: auth::token_login(remote),
+            token_use: Cell::new(TokenUse::Spare),
+            quiet: false,
         };
         let mut init = Command::new("git");
         init.args(["init", "-q", "--bare"]).arg(&engine.git_dir);
@@ -132,6 +167,54 @@ impl GitCli {
         prepare(cmd, &self.git_dir, &self.scratch.path);
         for (key, value) in &self.extra_env {
             cmd.env(key, value);
+        }
+        if let (TokenUse::InUse, Some(login)) = (self.token_use.get(), &self.token) {
+            use_token(cmd, login);
+        }
+    }
+
+    /// Run a git command that talks to the remote. git's own logins (credential helpers) come
+    /// first. When it has none for this host, the token variable is used, as the native engine
+    /// does, before anyone is asked. An askpass program someone set is their answer already, so
+    /// the token stays out of its way.
+    fn remote_output(&self, args: &[&str], what: &str) -> Result<Output> {
+        let askpass = !self.quiet && std::env::var_os("GIT_ASKPASS").is_some_and(|v| !v.is_empty());
+        if self.token.is_none() || askpass || self.token_use.get() != TokenUse::Spare {
+            return self.output(self.cmd(args), what);
+        }
+        let mut saved = self.cmd(args);
+        saved.envs(NO_QUESTIONS);
+        let out = self.output(saved, what)?;
+        if out.status.success() || !no_login(&out.stderr) {
+            return Ok(out);
+        }
+        self.token_use.set(TokenUse::InUse);
+        let out = self.output(self.cmd(args), what)?;
+        if out.status.success() || self.quiet || !login_refused(&out.stderr) {
+            return Ok(out);
+        }
+        // The token is no good here: let git ask, as it would without one.
+        self.token_use.set(TokenUse::Refused);
+        self.output(self.cmd(args), what)
+    }
+
+    /// The failure for a call to the remote. When the host turned the token down, the hint is
+    /// about the token.
+    fn remote_failure(&self, what: &str, stderr: &[u8]) -> Failure {
+        let failure = remote_failure(&self.remote, what, stderr);
+        let token_refused = match self.token_use.get() {
+            TokenUse::Spare => false,
+            TokenUse::InUse => login_refused(stderr),
+            // git asked for another login after that, and got none.
+            TokenUse::Refused => no_login(stderr),
+        };
+        match &self.token {
+            Some(login) if token_refused => failure.with_hint(format!(
+                "git has no saved login for this host, and the host refused the token in {}: \
+                 check that it's still valid and can write to this repository",
+                login.variable
+            )),
+            _ => failure,
         }
     }
 
@@ -173,11 +256,11 @@ impl GitCli {
 
     /// Like `git`, but for calls that talk to the remote: auth problems become exit 4.
     fn git_remote(&self, args: &[&str], what: &str) -> Result<Output> {
-        let out = self.output(self.cmd(args), what)?;
+        let out = self.remote_output(args, what)?;
         if out.status.success() {
             return Ok(out);
         }
-        Err(remote_failure(&self.remote, what, &out.stderr))
+        Err(self.remote_failure(what, &out.stderr))
     }
 
     fn ident(&self, var: &str) -> Result<String> {
@@ -358,17 +441,13 @@ impl Engine for GitCli {
             "origin",
             &spec,
         ];
-        let out = self.output(self.cmd(&args), "fetch the branch")?;
+        let out = self.remote_output(&args, "fetch the branch")?;
         let stderr = String::from_utf8_lossy(&out.stderr);
         if !out.status.success() {
             if stderr.contains("couldn't find remote ref") {
                 return Ok(None);
             }
-            return Err(remote_failure(
-                &self.remote,
-                "fetch the branch",
-                &out.stderr,
-            ));
+            return Err(self.remote_failure("fetch the branch", &out.stderr));
         }
         let filtered = !stderr.contains("filtering not recognized by server");
         let tip = self.git(
@@ -553,7 +632,7 @@ impl Engine for GitCli {
             args.extend(["-o", option.as_str()]);
         }
         args.extend(["origin", refspec.as_str()]);
-        let out = self.output(self.cmd(&args), "push")?;
+        let out = self.remote_output(&args, "push")?;
         let stdout = String::from_utf8_lossy(&out.stdout);
         match parse_push_porcelain(&stdout) {
             Some(PorcelainStatus::Ok) if out.status.success() => Ok(PushOutcome::Pushed),
@@ -563,21 +642,19 @@ impl Engine for GitCli {
                 why.extend(remote_lines(&out.stderr));
                 Ok(PushOutcome::Refused(why))
             }
-            _ => Err(remote_failure(&self.remote, "push", &out.stderr)),
+            _ => Err(self.remote_failure("push", &out.stderr)),
         }
     }
 
     fn never_prompt(&mut self) {
-        // git asks through an askpass program (GIT_ASKPASS, then core.askPass, then
-        // SSH_ASKPASS) before the terminal. An empty GIT_ASKPASS skips all three, and
-        // GIT_TERMINAL_PROMPT=0 the terminal. Git Credential Manager has its own switch.
-        for (key, value) in [
-            ("GIT_TERMINAL_PROMPT", "0"),
-            ("GIT_ASKPASS", ""),
-            ("GCM_INTERACTIVE", "never"),
-        ] {
+        self.quiet = true;
+        for (key, value) in NO_QUESTIONS {
             self.extra_env.push((key.into(), value.into()));
         }
+    }
+
+    fn credential_source(&mut self) -> Option<String> {
+        self.token.as_ref().map(|login| login.variable.to_string())
     }
 
     fn can_push(&mut self, tip: &Oid, branch: &str) -> Result<()> {
@@ -594,13 +671,13 @@ impl Engine for GitCli {
             "origin",
             refspec.as_str(),
         ];
-        let out = self.output(self.cmd(&args), "ask about pushing")?;
+        let out = self.remote_output(&args, "ask about pushing")?;
         let answered = out.status.success()
             || parse_push_porcelain(&String::from_utf8_lossy(&out.stdout)).is_some();
         if answered {
             Ok(())
         } else {
-            Err(remote_failure(&self.remote, "push", &out.stderr))
+            Err(self.remote_failure("push", &out.stderr))
         }
     }
 
@@ -713,7 +790,7 @@ impl Engine for GitCli {
             "ask git for credentials",
         )?;
         if !out.status.success() {
-            return Ok(None);
+            return Ok(auth::token_login(url).map(|login| (login.username, login.token)));
         }
         let text = String::from_utf8_lossy(&out.stdout);
         let field = |key: &str| {
@@ -909,6 +986,48 @@ fn remote_failure(remote: &str, what: &str, stderr: &[u8]) -> Failure {
     }
 }
 
+/// Give git `login` for its host and nowhere else. The setting's own scope sees to that: git
+/// asks this helper only for exactly that scheme, host and port, also after a redirect. The
+/// empty `credential.helper` drops the configured helpers for this command, because git hands
+/// a login that worked to all of them to save, and a token from the environment isn't ours to
+/// put in someone's keychain. (They were tried first, and had nothing.)
+fn use_token(cmd: &mut Command, login: &TokenLogin) {
+    let count: usize = std::env::var("GIT_CONFIG_COUNT")
+        .ok()
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or(0);
+    let scoped = format!("credential.{}.helper", login.scope);
+    for (i, (key, value)) in [("credential.helper", ""), (&scoped, TOKEN_HELPER)]
+        .into_iter()
+        .enumerate()
+    {
+        cmd.env(format!("GIT_CONFIG_KEY_{}", count + i), key)
+            .env(format!("GIT_CONFIG_VALUE_{}", count + i), value);
+    }
+    cmd.env("GIT_CONFIG_COUNT", (count + 2).to_string())
+        .env("SORU_HELPER_USERNAME", &login.username)
+        .env("SORU_HELPER_PASSWORD", &login.token);
+}
+
+/// git wanted a login, had none saved and couldn't ask.
+fn no_login(stderr: &[u8]) -> bool {
+    let said = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    said.contains("could not read username") || said.contains("could not read password")
+}
+
+/// The host turned down the login git sent (a private repository says "not found").
+fn login_refused(stderr: &[u8]) -> bool {
+    let said = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    [
+        "authentication failed",
+        "returned error: 401",
+        "returned error: 403",
+        "repository not found",
+    ]
+    .iter()
+    .any(|needle| said.contains(needle))
+}
+
 /// What to do about a refusal, going by what git said (lowercase).
 fn refusal_hint(said: &str) -> &'static str {
     let no_login = [
@@ -917,9 +1036,10 @@ fn refusal_hint(said: &str) -> &'static str {
         "terminal prompts",
     ];
     if no_login.iter().any(|n| said.contains(n)) {
-        "git has no saved login for this host and couldn't ask for one: set up a credential \
-         helper (for GitHub, `gh auth setup-git`), use the SSH address, or use --engine native, \
-         which reads SORU_TOKEN and the gh or glab login itself"
+        "git has no saved login for this host and couldn't ask for one: set SORU_TOKEN (or the \
+         host's own variable, like GH_TOKEN), set up a credential helper (for GitHub, `gh auth \
+         setup-git`), use the SSH address, or use --engine native, which also reads the gh or \
+         glab login"
     } else if said.contains("publickey") {
         "the host didn't take your SSH key: check that it's loaded (`ssh-add -l`) and added to \
          your account, or use the https:// address"

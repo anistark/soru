@@ -42,6 +42,7 @@ A pull also never writes through a symbolic link ([exit code](/docs/reference/er
 - **A password in the remote's address** (`https://you:token@host/owner/repo.git`) is used, and never shown: not in progress lines, errors, summaries or `--json`. The address appears as `https://you@host/owner/repo.git`.
 - **The saved copy** of such an address, in `.soru/config.toml`, is readable only by you. A token variable or git's credential helper keeps it out of files altogether: see [credentials](/docs/guides/engines/#credentials-on-the-native-engine).
 - **The native engine never sends a token over plain `http://`.** It stops instead (`insecure-http`).
+- **On the git engine,** a token variable is used only when git has no login for the host. It's given to git for that one host, never in a command line, and never to your credential helpers to save.
 - **`.soru/` is never pushed,** and it ignores itself in any git repository the folder sits in.
 
 ## The temporary folder

@@ -703,3 +703,121 @@ fn a_path_through_a_file_is_refused() {
     .ok();
     assert_eq!(mirror.show("main", "docs/new/deep/x.md"), "x\n");
 }
+
+/// The git engine with nothing but a token variable, as in a CI job or an agent's sandbox.
+///
+/// A stand-in `git` plays the HTTPS host `soru.test`: for each call to the remote it asks the
+/// real git's credential machinery for the login, as git's HTTP transport does, takes only the
+/// password `good`, tells the helpers it worked, and sends the call on to a local repository.
+#[cfg(unix)]
+#[test]
+fn the_git_engine_uses_a_token_variable_when_git_has_no_login() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let remote = BareRemote::new();
+    seed(&remote.url, "main", &[("docs/a.md", b"a\n")], true);
+    let tmp = TempDir::new("token-git");
+    let (log, saved, elsewhere) = (tmp.join("log"), tmp.join("saved"), tmp.join("elsewhere"));
+    let real = String::from_utf8(
+        std::process::Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let real = real.trim();
+    let root = common::url(remote.dir.parent().unwrap());
+    write(
+        &tmp.join("bin/git"),
+        format!(
+            r#"#!/bin/sh
+for arg; do case "$arg" in push|fetch|ls-remote)
+    echo "$*" >> '{log}'
+    printf 'protocol=https\nhost=elsewhere.test\n\n' | '{real}' credential fill >> '{elsewhere}' 2>/dev/null
+    login=$(printf 'protocol=https\nhost=soru.test\n\n' | '{real}' credential fill 2>/dev/null)
+    case "$login" in
+        *password=good*)
+            printf '%s\n\n' "$login" | '{real}' credential approve
+            exec '{real}' -c "url.{root}/.insteadOf=https://soru.test/" "$@" ;;
+        *password=*) echo "fatal: Authentication failed for 'https://soru.test/'" >&2; exit 128 ;;
+        *) echo "fatal: could not read Username for 'https://soru.test': terminal prompts disabled" >&2; exit 128 ;;
+    esac
+esac; done
+exec '{real}' "$@"
+"#,
+            log = log.display(),
+            elsewhere = elsewhere.display(),
+        ),
+    );
+    std::fs::set_permissions(tmp.join("bin/git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        tmp.join("bin").display(),
+        std::env::var("PATH").unwrap()
+    );
+    let local = TempDir::new("token-git-dir");
+    write(&local.join("new.md"), "new\n");
+    let target = "https://soru.test/remote.git@main:docs";
+    // A configured helper that notes what it's asked, and answers with `password` if given.
+    let run = |password: &str, extra: &[(&str, &str)]| {
+        let helper = format!(
+            "!f() {{ echo \"$1\" >> '{}'; test -n '{password}' && test \"$1\" = get && \
+             printf 'username=me\\npassword={password}\\n'; }}; f",
+            saved.display()
+        );
+        let mut env = vec![
+            ("PATH", path.as_str()),
+            ("GIT_CONFIG_COUNT", "1"),
+            ("GIT_CONFIG_KEY_0", "credential.https://soru.test.helper"),
+            ("GIT_CONFIG_VALUE_0", helper.as_str()),
+        ];
+        env.extend(extra);
+        soru_with(
+            &[
+                "--engine",
+                "git",
+                "push",
+                "--mode",
+                "overlay",
+                p(local.path()),
+                target,
+            ],
+            &env,
+            &[],
+        )
+    };
+    let mirror = Mirror::new(&remote.url, true);
+    let tip = mirror.tip("main");
+
+    let none = run("", &[]);
+    none.exits(4);
+    assert!(none.stderr.contains("set SORU_TOKEN"), "{}", none.stderr);
+
+    let bad = run("", &[("SORU_TOKEN", "expired")]);
+    bad.exits(4);
+    assert!(
+        bad.stderr.contains("the token in SORU_TOKEN"),
+        "{}",
+        bad.stderr
+    );
+    assert!(!bad.all().contains("expired"), "{}", bad.all());
+    assert_eq!(mirror.tip("main"), tip);
+
+    // The token works: the push lands, the token is in no command line, and neither another
+    // host nor the user's own credential store gets to see it.
+    std::fs::remove_file(&saved).unwrap();
+    run("", &[("SORU_TOKEN", "good")]).ok();
+    assert_eq!(mirror.show("main", "docs/new.md"), "new\n");
+    assert_eq!(mirror.show("main", "docs/a.md"), "a\n");
+    let asked = std::fs::read_to_string(&saved).unwrap();
+    assert!(asked.contains("get"), "git's own logins come first");
+    assert!(!asked.contains("store"), "the token was saved: {asked}");
+    assert!(!std::fs::read_to_string(&log).unwrap().contains("good"));
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "");
+
+    // A saved login wins over the variable.
+    write(&local.join("newer.md"), "newer\n");
+    run("good", &[("SORU_TOKEN", "expired")]).ok();
+    assert_eq!(mirror.show("main", "docs/newer.md"), "newer\n");
+}

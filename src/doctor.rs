@@ -362,10 +362,18 @@ fn remote_checks<E: Engine>(
     host_checks(remote, &branch, report);
 }
 
-/// Where the native engine's login comes from (HTTPS only; SSH is the system ssh's business).
+/// Where the login comes from (HTTPS only; SSH is the system ssh's business). On the git engine
+/// only a token variable is worth a line: git's saved logins show in `push-access`.
 fn credentials<E: Engine>(engine: &mut E, kind: EngineKind, remote: &str) -> Option<Check> {
-    if kind != EngineKind::Native || !remote.starts_with("https://") {
+    if !remote.starts_with("https://") {
         return None;
+    }
+    if kind == EngineKind::Git {
+        let variable = engine.credential_source()?;
+        return Some(Check::ok(
+            "credentials",
+            format!("git's saved login, or the token from {variable} when there's none"),
+        ));
     }
     Some(match engine.credential_source() {
         Some(source) => Check::ok("credentials", format!("a token from {source}")),

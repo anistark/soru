@@ -30,6 +30,12 @@ The native engine's download grows with how deep the path is, not with how big t
 
 The native engine makes one round trip per level of the path, so on a fast network a deep path can take a second longer, for a hundredth of the bytes. See [Benchmarks](/docs/reference/benchmarks/).
 
+## Credentials on the git engine
+
+git's own logins come first: SSH keys and credential helpers. When git has none for an HTTPS host, soru uses a token variable: `SORU_TOKEN`, or the host's usual one from the list below. So a CI job or an agent's sandbox that only has `GH_TOKEN` needs no setup. If the host turns the token down, git asks for a login as usual, in a terminal. If you've set `GIT_ASKPASS`, git uses that instead of a token (with `--json` and over MCP nothing is asked, so the token is used).
+
+The token goes only to the remote's own host, never over plain `http://`, and git's credential helpers aren't given it to save.
+
 ## Credentials on the native engine
 
 HTTPS credentials are asked for only when the host wants them, in this order:

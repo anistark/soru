@@ -50,7 +50,7 @@ soru: checked https://github.com/anistark/site.git@main:docs
 | `identity` | Who the commit will say you are (`user.name` and `user.email`) |
 | `signing` | Shown when `commit.gpgsign` is on, because commits will then be signed |
 | `folder` | For a tracked folder: its saved target, the commit it last synced at, and files still in conflict from a pull |
-| `credentials` | Native engine over HTTPS: where the token comes from (a variable's name, or `gh` / `glab`), never the token itself |
+| `credentials` | Native engine over HTTPS: where the token comes from (a variable's name, or `gh` / `glab`), never the token itself. On the git engine, only when a token variable is set: git uses it when it has no saved login |
 | `remote` | That the repository answers, and its default branch |
 | `branch` | That the branch exists, and where it is |
 | `filters` | Whether the host sends folder listings without file contents. If it doesn't, soru still works and each run downloads one snapshot |

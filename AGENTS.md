@@ -21,7 +21,7 @@ Every command works in a throwaway bare repository in the OS temp dir (deleted a
 ### Engines (`src/engine/`)
 
 - `--engine` (global flag) or `SORU_ENGINE` picks `git` (default) or `native` (`main.rs`, `open_engine`). Both implement the `Engine` trait, and the CLI holds a `Box<dyn Engine>`.
-- **`GitCli`** (`git_cli.rs`): `git fetch --depth=1 --filter=blob:none` (every tree of the tip), `git add` to hash, `fast-import` to commit, `git push --porcelain`.
+- **`GitCli`** (`git_cli.rs`): HTTPS logins are git's own first; when it has none (`could not read Username`), `remote_output` retries with a token variable (`auth::token_login`) through a helper scoped to that `https://host`, with the configured helpers dropped so they can't save it, and only then lets git ask. `git fetch --depth=1 --filter=blob:none` (every tree of the tip), `git add` to hash, `fast-import` to commit, `git push --porcelain`.
 - **`Native`** (`native/`): gix 0.91 over protocol v2, with a scratch repo that is a real bare repo (so `SORU_SCRATCH_DIR` and git-based test checks work).
   - **Lazy fetching**, like a partial clone: the tip commit with `filter tree:0` + `deepen 1`, each tree on the path with `filter tree:0` (exactly that tree), a folder's whole subtree with `filter blob:none` when its files are listed, and blobs in one request for a pull. Without filter support it fetches the whole snapshot once.
   - **Folder hashing** uses gix's dirwalk with the folder as the scratch repo's work tree (same ignore rules as git, `info/exclude` holds `/.soru/` and `.soruignore`), and gix's filter pipeline (`Filters`, the `lfs` driver removed) for `text`/`eol`/drivers and `core.autocrlf`. Checkouts convert to the work tree the same way.
@@ -106,7 +106,7 @@ Summaries go to stdout (with a web link for GitHub, GitLab and Codeberg). Progre
 `soru doctor [<target> | <dir>]` (`soru::doctor`) runs checks in order and stops at the first one the rest depend on. It only reads: every test asserts the remote's tip didn't move.
 
 - **This machine:** `soru` (`update::standing`: newest, behind, or unknown), `git` (failed on the git engine, a warning on native), `engine` (and where the choice came from), `identity`, `signing` (only when `commit.gpgsign` is on), `folder` (a tracked folder's state and unresolved files).
-- **The remote** (a target given, or the folder's saved one): `credentials` (native over HTTPS: `Engine::credential_source`, a name and never the value), `remote` (`default_branch`), `branch` (`branch_tip`), `filters` (`Fetched.filtered`), `path` (`push::look`, so `path-blocked` shows here), `push-access`.
+- **The remote** (a target given, or the folder's saved one): `credentials` (over HTTPS; on git only when a token variable is set: `Engine::credential_source`, a name and never the value), `remote` (`default_branch`), `branch` (`branch_tip`), `filters` (`Fetched.filtered`), `path` (`push::look`, so `path-blocked` shows here), `push-access`.
 - **`push-access` is `Engine::can_push`:** the conversation a push opens, ended before anything is sent. git: `git push --dry-run` of the branch's own tip. Native: `wire::can_push` connects to receive-pack and, on a connection that stays open (SSH, a local process), sends a flush so it ends without a hang-up message. It can't see a hook or a branch rule, which only refuse a real push.
 - **The host** (`forge::cli`, `forge::protection`, through `gh api` / `glab api`): `protection` (GitHub: the branch's `protected` flag and its rulesets; GitLab: `protected` and `can_push`; Forgejo isn't asked) and `pull-requests` (the CLI installed and logged in). No CLI means a `note`, not a failure.
 - **It never asks for a login** (`Engine::never_prompt`, whatever the `Ui`): the git engine gets `GIT_TERMINAL_PROMPT=0`, an empty `GIT_ASKPASS` (which also skips `core.askPass` and `SSH_ASKPASS`) and `GCM_INTERACTIVE=never`. A login that isn't saved is a failed check, not a question. SSH can still ask for a key's passphrase.
@@ -158,7 +158,7 @@ Summaries go to stdout (with a web link for GitHub, GitLab and Codeberg). Progre
 - `SORU_SCRATCH_DIR`: keep the scratch repository in this folder instead of a temp dir, and don't delete it. For debugging and tests (the tests use it to check what was downloaded).
 - `SORU_ENGINE`: `git` or `native`, when `--engine` isn't given.
 - `SORU_NO_UPDATE_CHECK`: anything but empty or `0` stops `--version` checking crates.io.
-- `SORU_TOKEN` and the host token variables above: HTTPS credentials for the native engine.
+- `SORU_TOKEN` and the host token variables above: HTTPS credentials for the native engine, and for the git engine when git has no login.
 
 ### The frozen surface (v0.9)
 

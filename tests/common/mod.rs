@@ -95,10 +95,26 @@ pub fn url(path: &Path) -> String {
     format!("file://{}", path.display())
 }
 
+/// Both engines log in with these. A run against a real host needs them.
+const TOKENS: &[&str] = &[
+    "SORU_TOKEN",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GITLAB_TOKEN",
+    "CI_JOB_TOKEN",
+    "FORGEJO_TOKEN",
+    "GITEA_TOKEN",
+];
+
 /// Apply the test environment to a command.
 pub fn env(cmd: &mut Command, hermetic: bool) -> &mut Command {
     for var in CLEARED {
         cmd.env_remove(var);
+    }
+    if hermetic {
+        for var in TOKENS {
+            cmd.env_remove(var);
+        }
     }
     let vars = if hermetic { HERMETIC } else { IDENTITY };
     for (key, value) in vars {

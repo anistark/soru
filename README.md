@@ -59,7 +59,7 @@ In a terminal, `soru --version` shows the pixel wordmark with the version, and t
 
 `soru self update` (or `soru self upgrade`) installs the newest release the way soru was installed: with `cargo binstall` or `cargo install --locked` when it's in cargo's bin folder, otherwise by replacing it with this machine's release archive, checked against its sha256. `--check` only says whether one is out.
 
-By default soru runs git 2.34 or newer from your `PATH`, with your git credentials (SSH keys, credential helpers). With `--engine native` it doesn't need git at all: see [Engines](#engines).
+By default soru runs git 2.34 or newer from your `PATH`, with your git credentials (SSH keys, credential helpers), or a token variable such as `GH_TOKEN` when git has no login for the host. With `--engine native` it doesn't need git at all: see [Engines](#engines).
 
 ## Usage
 

@@ -12,7 +12,7 @@
 //! `pull --merge` and signed commits still run git (`git merge-file`, `git commit-tree -S`)
 //! against the scratch repository, which is a normal Git repository on disk.
 
-mod auth;
+pub(crate) mod auth;
 mod wire;
 
 use std::collections::{HashMap, HashSet};
