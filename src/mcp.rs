@@ -173,8 +173,10 @@ fn supported() -> Vec<&'static str> {
 const INSTRUCTIONS: &str = "soru pushes a local folder into a Git repository at an exact path \
     without cloning it, and pulls one folder back. Targets look like \
     <remote>[@<branch>]:<path>, e.g. owner/repo@main:docs (owner/repo means GitHub). A folder \
-    that was pushed or pulled before remembers its target. Results and errors are JSON with a \
-    stable error.code.";
+    that was pushed or pulled before remembers its target. The first push to a path that already \
+    has files deletes the ones your folder doesn't have, unless mode is overlay: use overlay to \
+    add files to a shared folder, and dry_run when you don't know what's there. Results and \
+    errors are JSON with a stable error.code.";
 
 fn engine_schema() -> Value {
     json!({
@@ -191,16 +193,17 @@ fn tools() -> Value {
             "name": "soru_push",
             "title": "Push a folder",
             "description": "Push a local folder to <remote>[@<branch>]:<path> as one commit, \
-                without cloning. Replace mode makes the path match the folder; overlay adds and \
-                updates only; add creates the path and never overwrites. A folder pushed or \
-                pulled before sends only its changes and keeps everyone else's. Use dry_run to \
-                see the change list first.",
+                without cloning. To add files to a path that already has some, use mode overlay: \
+                the default, replace, makes the path match the folder and DELETES files the \
+                folder doesn't have (listed in unseen_deletions). add creates the path and never \
+                overwrites. A folder pushed or pulled before sends only its changes and keeps \
+                everyone else's. Use dry_run first when you don't know what's at the path.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "dir": { "type": "string", "description": "The local folder." },
                     "target": { "type": "string", "description": "<remote>[@<branch>]:<path>. Default: the folder's saved target." },
-                    "mode": { "type": "string", "enum": ["replace", "overlay", "add"], "description": "Default: replace." },
+                    "mode": { "type": "string", "enum": ["replace", "overlay", "add"], "description": "replace (default): the path becomes the folder, other files there are deleted. overlay: add and update, never delete. add: only create the path." },
                     "message": { "type": "string", "description": "Commit message. Default: soru: update <path>." },
                     "author": { "type": "string", "description": "Commit author, \"Name <email>\"." },
                     "dry_run": { "type": "boolean", "description": "Report what would change, push nothing." },

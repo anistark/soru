@@ -134,7 +134,7 @@ soru commits what a careful clone, edit and commit would have:
 - **Names that differ only in case** (`notes.txt` and `NOTES.txt`) can't both exist on a case-insensitive file system (macOS and Windows by default). There, soru leaves them alone with a warning: not written by a pull, not pushed, never deleted upstream.
 - **SHA-256 repositories** aren't supported yet; soru says so and stops.
 
-In replace mode, soru asks before deleting more than 10 files upstream. Without a terminal (CI, agents) it refuses instead, until you pass `-y`.
+In replace mode, soru asks before deleting more than 10 files upstream. Without a terminal (CI, agents) it refuses instead, until you pass `-y`. Fewer deletions go ahead: when a first push deletes files that weren't in your folder, the summary names them. Use `--mode overlay` to add to a path that already has files.
 
 ## Track and sync
 
@@ -207,7 +207,7 @@ soru --json push ./site anistark/soru@main:docs
 ```
 
 ```json
-{"ok":true,"command":"push","status":"pushed","commit":"1dcc2abe…","remote":"https://github.com/anistark/soru.git","branch":"main","path":"docs","base":"ebb101e4…","changes":[{"kind":"added","path":"index.html"}],"to_pull":[],"replaces":null,"into":null,"branch_exists":true}
+{"ok":true,"command":"push","status":"pushed","commit":"1dcc2abe…","remote":"https://github.com/anistark/soru.git","branch":"main","path":"docs","base":"ebb101e4…","changes":[{"kind":"added","path":"index.html"}],"to_pull":[],"replaces":null,"into":null,"branch_exists":true,"unseen_deletions":[]}
 ```
 
 `status` is `pushed`, `up-to-date` or `dry-run`. A failure looks like:

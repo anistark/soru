@@ -50,6 +50,7 @@ Every command works in a throwaway bare repository in the OS temp dir (deleted a
 2. Hash the folder: `git add` into a temporary index with the folder as work tree, then `git write-tree`. `.gitignore`, `.soruignore` and the folder's `.gitattributes` apply; the executable bit and symlinks are kept. Nested git repositories are left out with a warning. LFS files are left out of `git add` and stored as pointers (see Fidelity). An empty result is refused. Then note `.gitattributes` files above the path (`push::note_outer_attributes`, trees only).
 3. **Tracked:** refuse while `state.conflicts` has a file with markers or a `.soru/theirs/` copy (exit 3). Then decide against `git ls-tree -r` of upstream. Any conflict means exit 3 with a `soru pull --merge` hint. Otherwise build the result tree from upstream's plus the "send" entries (`update-index --index-info`, `write-tree --missing-ok`).
 4. **Untracked (v0.1):** replace uses the folder's tree, overlay seeds the index with the existing subtree, add creates.
+   - A deletion here may be a file the folder never had: `Report.unseen_deletions` lists them, the summary names them.
 5. Nothing to send means "nothing to push", exit 0. `--dry-run` prints the change list and exits 0. Replace mode deleting more than 10 files asks first (stdin and stderr both a TTY), or refuses with exit 1 without a TTY, unless `-y`.
 6. One commit on top of the tip with `git fast-import` (`M 040000 <tree> <path>`), then `git push --porcelain` without force.
 7. If the push is rejected because the branch moved:

@@ -42,6 +42,7 @@ Paths in tool calls are relative to the server's working directory.
 - A result has a short summary as text and the same JSON as [`--json`](/docs/automation/json/) as structured content.
 - A failure is a tool error (`isError: true`) with the error's stable [code](/docs/reference/errors/), so the agent can tell a conflict from a missing token.
 - Tools never ask questions: a push that would delete more than 10 files needs `yes: true`.
+- A first push that deletes files the folder never had lists them in `unseen_deletions`. To add files to a path that already has some, pass `mode: "overlay"`.
 
 ## Protocol versions
 

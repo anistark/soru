@@ -6,6 +6,7 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 
 ### Added
 - The default git engine works with just a token in the environment, as CI jobs and agents' sandboxes have: when git has no saved login for an HTTPS host, soru uses `SORU_TOKEN` or the host's own variable (`GH_TOKEN`, `GITLAB_TOKEN`, …), as the native engine does. Saved logins still come first. The token goes to that host only, never over plain `http://`, and git's credential helpers don't get to save it.
+- When a folder's first push deletes files that weren't in the folder (replace mode, the default), the summary says so and names them, and `--json` and MCP list them in `unseen_deletions`. The MCP tools' descriptions now tell agents to use `overlay` for adding files to a path that already has some.
 
 ### Fixed
 - A relative path as the remote (`soru push ./reports ./site.git@main:data/reports`) works on the default git engine too. It's taken from the folder you run soru in, as the native engine already did, and a tracked folder saves it as an absolute path, so later commands work from anywhere.

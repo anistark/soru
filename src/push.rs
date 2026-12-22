@@ -108,6 +108,11 @@ pub struct Report {
     pub into: Option<String>,
     /// Whether `branch` exists upstream after this run (it existed, or the push created it).
     pub branch_exists: bool,
+    /// Files the push deleted (or would) upstream only because this folder doesn't have them.
+    /// An untracked folder has no record of ever having had them, so they may be someone
+    /// else's. Always empty for a tracked folder, whose deletions are its own. Relative to
+    /// the target path.
+    pub unseen_deletions: Vec<String>,
 }
 
 /// What the push found at the target path on a tip.
@@ -303,6 +308,14 @@ struct Context<'a> {
 impl Context<'_> {
     fn report(&self, status: Status, up: &Upstream, changes: Vec<Change>) -> Report {
         let pushed = matches!(status, Status::Pushed { .. });
+        let unseen_deletions = match self.req.state {
+            Some(_) => Vec::new(),
+            None => changes
+                .iter()
+                .filter(|c| c.kind == ChangeKind::Deleted)
+                .map(|c| c.path.clone())
+                .collect(),
+        };
         Report {
             status,
             remote: self.req.target.remote.clone(),
@@ -318,6 +331,7 @@ impl Context<'_> {
                 .filter(|k| *k != Kind::Tree),
             into: self.req.branch.map(|_| self.base_branch.to_string()),
             branch_exists: self.existed || pushed,
+            unseen_deletions,
         }
     }
 

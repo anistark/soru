@@ -36,6 +36,7 @@ pub fn render(report: &Report) -> String {
                 ));
             }
             out.push_str(&format!("  {counts}\n"));
+            out.push_str(&unseen_line("would delete", &report.unseen_deletions));
         }
         Status::Pushed { commit } => {
             out.push_str(&format!(
@@ -50,6 +51,7 @@ pub fn render(report: &Report) -> String {
                 out.push_str(&replaces_line(kind, &report.path));
             }
             out.push_str(&format!("  {counts}\n"));
+            out.push_str(&unseen_line("deleted", &report.unseen_deletions));
             if let Some(link) = tree_link(&report.remote, &report.branch, &report.path) {
                 out.push_str(&format!("  {link}\n"));
             }
@@ -206,6 +208,28 @@ fn replaces_line(kind: Kind, path: &str) -> String {
     format!("  replaces the {} at {path} with a folder\n", kind.noun())
 }
 
+/// Files that go only because the folder doesn't have them: the easy mistake with replace
+/// mode, so it's said in words and not only counted.
+fn unseen_line(verb: &str, paths: &[String]) -> String {
+    const SHOWN: usize = 3;
+    if paths.is_empty() {
+        return String::new();
+    }
+    let mut names = paths[..paths.len().min(SHOWN)].join(", ");
+    if paths.len() > SHOWN {
+        names.push_str(", ...");
+    }
+    let (were, them) = if paths.len() == 1 {
+        ("wasn't", "it")
+    } else {
+        ("weren't", "them")
+    };
+    format!(
+        "  {verb} {} that {were} in your folder ({names}); --mode overlay keeps {them}\n",
+        plan::files(paths.len())
+    )
+}
+
 pub use crate::forge::tree_link;
 
 /// The line about a `--pr` push's pull request (nothing for a failure: that's an error).
@@ -347,6 +371,7 @@ mod tests {
             replaces: None,
             into: None,
             branch_exists: true,
+            unseen_deletions: Vec::new(),
         }
     }
 
@@ -360,6 +385,22 @@ mod tests {
             "soru: pushed fedcba987654 to main:data (on top of 0123456789ab)\n  \
              1 added, 1 deleted\n  https://github.com/o/r/tree/main/data\n"
         );
+    }
+
+    #[test]
+    fn deletions_the_folder_never_had_are_named() {
+        let mut r = report(Status::DryRun);
+        r.unseen_deletions = vec!["old.txt".into()];
+        assert!(render(&r).contains(
+            "  would delete 1 file that wasn't in your folder (old.txt); --mode overlay keeps it\n"
+        ));
+        r.status = Status::Pushed {
+            commit: Oid::new("fedcba9876543210fedc"),
+        };
+        r.unseen_deletions = ["a", "b", "c", "d"].map(String::from).to_vec();
+        assert!(render(&r).contains(
+            "  deleted 4 files that weren't in your folder (a, b, c, ...); --mode overlay keeps them\n"
+        ));
     }
 
     #[test]

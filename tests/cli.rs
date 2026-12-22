@@ -704,6 +704,68 @@ fn a_path_through_a_file_is_refused() {
     assert_eq!(mirror.show("main", "docs/new/deep/x.md"), "x\n");
 }
 
+/// A first push in replace mode deletes what the folder doesn't have. That's what replace
+/// means, and an easy mistake for someone (or an agent) who meant to add a file, so soru says
+/// it in words and lists the files. A tracked folder's deletions are its own.
+#[test]
+fn files_deleted_because_the_folder_never_had_them_are_called_out() {
+    let remote = BareRemote::new();
+    seed(
+        &remote.url,
+        "main",
+        &[("docs/a.md", b"a\n"), ("docs/b.md", b"b\n")],
+        true,
+    );
+    let local = TempDir::new("unseen");
+    write(&local.join("new.md"), "new\n");
+    let target = format!("{}@main:docs", remote.url);
+
+    let overlay = soru(&[
+        "--json",
+        "push",
+        "--dry-run",
+        "--mode",
+        "overlay",
+        p(local.path()),
+        &target,
+    ]);
+    overlay.ok();
+    assert!(
+        overlay.stdout.contains("\"unseen_deletions\":[]"),
+        "{}",
+        overlay.stdout
+    );
+    let dry = soru(&["--json", "push", "--dry-run", p(local.path()), &target]);
+    dry.ok();
+    assert!(
+        dry.stdout
+            .contains("\"unseen_deletions\":[\"a.md\",\"b.md\"]"),
+        "{}",
+        dry.stdout
+    );
+    let pushed = soru(&["push", p(local.path()), &target]);
+    pushed.ok();
+    assert!(
+        pushed.stdout.contains(
+            "deleted 2 files that weren't in your folder (a.md, b.md); --mode overlay keeps them"
+        ),
+        "{}",
+        pushed.stdout
+    );
+
+    // Now it's tracked, and deleting a file of its own is nothing to warn about.
+    write(&local.join("more.md"), "more\n");
+    std::fs::remove_file(local.join("new.md")).unwrap();
+    let own = soru(&["--json", "push", p(local.path())]);
+    own.ok();
+    assert!(own.stdout.contains("\"deleted\""), "{}", own.stdout);
+    assert!(
+        own.stdout.contains("\"unseen_deletions\":[]"),
+        "{}",
+        own.stdout
+    );
+}
+
 /// The git engine with nothing but a token variable, as in a CI job or an agent's sandbox.
 ///
 /// A stand-in `git` plays the HTTPS host `soru.test`: for each call to the remote it asks the

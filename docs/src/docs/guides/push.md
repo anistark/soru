@@ -63,6 +63,19 @@ The summary goes to stdout, progress and warnings to stderr. Nothing to push is 
 
 In replace mode, soru asks before deleting more than 10 files upstream. Without a terminal (CI, scripts, agents) it doesn't ask: it refuses with exit 1 (`delete-refused`) until you pass `-y`.
 
+Up to 10 deletions go ahead without a question. When a folder's first push deletes files that weren't in the folder, the summary says so (`--json` lists them in `unseen_deletions`):
+
+```console
+$ soru push ./notes <username>/<repo>:docs
+soru: fetching main from https://github.com/<username>/<repo>.git
+soru: pushed 7e659c511f57 to main:docs (on top of 9241cbf79190)
+  1 added, 2 deleted
+  deleted 2 files that weren't in your folder (guide.md, index.md); --mode overlay keeps them
+  https://github.com/<username>/<repo>/tree/main/docs
+```
+
+To add files to a path that already has some, use `--mode overlay`. Once a folder is tracked, a push deletes only what you deleted.
+
 ## What goes in
 
 - `.gitignore` files inside your folder are honoured, and so is a `.soruignore` (files that stay local).

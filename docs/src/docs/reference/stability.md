@@ -33,7 +33,7 @@ The fields below, with their types, are frozen for `--json` and for the MCP tool
 | Output | Fields |
 |---|---|
 | Every object | `ok` (bool), `command` (string, or null when no command was given) |
-| `push` | `status` (`pushed`, `up-to-date`, `dry-run`), `remote`, `branch`, `path`, `base`, `commit` (when pushed), `changes`, `to_pull`, `replaces`, `into`, `branch_exists`, `pull_request` (with `--pr`) |
+| `push` | `status` (`pushed`, `up-to-date`, `dry-run`), `remote`, `branch`, `path`, `base`, `commit` (when pushed), `changes`, `to_pull`, `replaces`, `into`, `branch_exists`, `unseen_deletions`, `pull_request` (with `--pr`) |
 | `pull` | `remote`, `branch`, `path`, `dir`, `tip`, `fresh`, `changes`, `merged`, `conflicts`, `unmerged`, `kept`, `restored`, `skipped`, `to_push` (a count) |
 | `status` | `remote`, `branch`, `path`, `dir`, `tip`, `base`, `to_push`, `to_pull`, `conflicts`, `unresolved` |
 | `doctor` | `version`, `engine`, `remote`, `branch`, `path`, `dir`, `checks` |

@@ -228,7 +228,7 @@
           "exit": 0,
           "lines": [
             "soru: fetching main from https://github.com/anistark/site.git",
-            "{\"base\":\"9241cbf791900735de2c92efedc92072668b65c3\",\"branch\":\"main\",\"branch_exists\":true,\"changes\":[{\"kind\":\"added\",\"path\":\"api.md\"},{\"kind\":\"added\",\"path\":\"guide.md\"},{\"kind\":\"modified\",\"path\":\"index.md\"},{\"kind\":\"deleted\",\"path\":\"old.md\"}],\"command\":\"push\",\"into\":null,\"ok\":true,\"path\":\"docs\",\"remote\":\"https://github.com/anistark/site.git\",\"replaces\":null,\"status\":\"dry-run\",\"to_pull\":[]}"
+            "{\"base\":\"9241cbf791900735de2c92efedc92072668b65c3\",\"branch\":\"main\",\"branch_exists\":true,\"changes\":[{\"kind\":\"added\",\"path\":\"api.md\"},{\"kind\":\"added\",\"path\":\"guide.md\"},{\"kind\":\"modified\",\"path\":\"index.md\"},{\"kind\":\"deleted\",\"path\":\"old.md\"}],\"command\":\"push\",\"into\":null,\"ok\":true,\"path\":\"docs\",\"remote\":\"https://github.com/anistark/site.git\",\"replaces\":null,\"status\":\"dry-run\",\"to_pull\":[],\"unseen_deletions\":[\"old.md\"]}"
           ]
         },
         {
@@ -246,6 +246,7 @@
             "  M  docs/index.md",
             "  D  docs/old.md",
             "  2 added, 1 modified, 1 deleted",
+            "  would delete 1 file that wasn't in your folder (old.md); --mode overlay keeps it",
             "  would open a pull request from soru/docs into main"
           ]
         },
@@ -263,7 +264,8 @@
             "  A  docs/guide.md",
             "  M  docs/index.md",
             "  D  docs/old.md",
-            "  2 added, 1 modified, 1 deleted"
+            "  2 added, 1 modified, 1 deleted",
+            "  would delete 1 file that wasn't in your folder (old.md); --mode overlay keeps it"
           ]
         },
         {
@@ -293,7 +295,8 @@
             "  A  docs/guide.md",
             "  M  docs/index.md",
             "  D  docs/old.md",
-            "  2 added, 1 modified, 1 deleted"
+            "  2 added, 1 modified, 1 deleted",
+            "  would delete 1 file that wasn't in your folder (old.md); --mode overlay keeps it"
           ]
         },
         {
@@ -303,7 +306,7 @@
           "exit": 0,
           "lines": [
             "soru: fetching main from https://github.com/anistark/site.git",
-            "{\"base\":\"9241cbf791900735de2c92efedc92072668b65c3\",\"branch\":\"main\",\"branch_exists\":true,\"changes\":[{\"kind\":\"added\",\"path\":\"api.md\"},{\"kind\":\"added\",\"path\":\"guide.md\"},{\"kind\":\"modified\",\"path\":\"index.md\"},{\"kind\":\"deleted\",\"path\":\"old.md\"}],\"command\":\"push\",\"commit\":\"7e659c511f575dbb8d60842c1c485a9bc68e2c35\",\"into\":null,\"ok\":true,\"path\":\"docs\",\"remote\":\"https://github.com/anistark/site.git\",\"replaces\":null,\"status\":\"pushed\",\"to_pull\":[]}"
+            "{\"base\":\"9241cbf791900735de2c92efedc92072668b65c3\",\"branch\":\"main\",\"branch_exists\":true,\"changes\":[{\"kind\":\"added\",\"path\":\"api.md\"},{\"kind\":\"added\",\"path\":\"guide.md\"},{\"kind\":\"modified\",\"path\":\"index.md\"},{\"kind\":\"deleted\",\"path\":\"old.md\"}],\"command\":\"push\",\"commit\":\"7e659c511f575dbb8d60842c1c485a9bc68e2c35\",\"into\":null,\"ok\":true,\"path\":\"docs\",\"remote\":\"https://github.com/anistark/site.git\",\"replaces\":null,\"status\":\"pushed\",\"to_pull\":[],\"unseen_deletions\":[\"old.md\"]}"
           ]
         },
         {
@@ -317,6 +320,7 @@
             "soru: pushed 2b906c92fa1b to soru/docs:docs (on top of 9241cbf79190)",
             "  on branch soru/docs, for main",
             "  2 added, 1 modified, 1 deleted",
+            "  deleted 1 file that wasn't in your folder (old.md); --mode overlay keeps it",
             "  https://github.com/anistark/site/tree/soru/docs/docs",
             "  opened a pull request: https://github.com/anistark/site/pull/12"
           ]
@@ -332,6 +336,7 @@
             "soru: pushed 10f1e2f34c84 to review/docs:docs (on top of 9241cbf79190)",
             "  on branch review/docs, for main",
             "  2 added, 1 modified, 1 deleted",
+            "  deleted 1 file that wasn't in your folder (old.md); --mode overlay keeps it",
             "  https://github.com/anistark/site/tree/review/docs/docs"
           ]
         },
@@ -354,6 +359,7 @@
             "soru: fetching main from https://github.com/anistark/site.git",
             "soru: pushed 7e659c511f57 to main:docs (on top of 9241cbf79190)",
             "  2 added, 1 modified, 1 deleted",
+            "  deleted 1 file that wasn't in your folder (old.md); --mode overlay keeps it",
             "  https://github.com/anistark/site/tree/main/docs"
           ]
         }

@@ -218,6 +218,7 @@ const PUSH: Fields = &[
     ("replaces", &["string", "null"]),
     ("into", &["string", "null"]),
     ("branch_exists", &["bool"]),
+    ("unseen_deletions", &["array"]),
 ];
 const PULL: Fields = &[
     ("ok", &["bool"]),

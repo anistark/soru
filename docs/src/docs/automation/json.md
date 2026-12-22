@@ -11,7 +11,7 @@ order: 1
 
 ```console
 $ soru --json push ./site anistark/soru@main:docs
-{"ok":true,"command":"push","status":"pushed","commit":"1dcc2abe268f…","remote":"https://github.com/anistark/soru.git","branch":"main","path":"docs","base":"ebb101e4c75e…","changes":[{"kind":"added","path":"index.html"}],"to_pull":[],"replaces":null,"into":null,"branch_exists":true}
+{"ok":true,"command":"push","status":"pushed","commit":"1dcc2abe268f…","remote":"https://github.com/anistark/soru.git","branch":"main","path":"docs","base":"ebb101e4c75e…","changes":[{"kind":"added","path":"index.html"}],"to_pull":[],"replaces":null,"into":null,"branch_exists":true,"unseen_deletions":[]}
 ```
 
 ## Push
@@ -26,6 +26,7 @@ $ soru --json push ./site anistark/soru@main:docs
 | `base` | The tip the change sits on |
 | `changes` | `[{"kind": "added" \| "modified" \| "deleted", "path"}]`, relative to `path` |
 | `to_pull` | Upstream changes a tracked folder doesn't have yet |
+| `unseen_deletions` | Files deleted (or that would be) only because an untracked folder doesn't have them, relative to `path`. Worth checking after a first push |
 | `into` | With `--branch`: the target branch |
 | `pull_request` | With `--pr`: `{"noun", "from", "into", "state", "url"}`, `state` being `opened`, `already-open`, `would-open`, `not-needed` or `failed` |
 
