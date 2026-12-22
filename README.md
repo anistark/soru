@@ -240,6 +240,14 @@ soru --json push ./site anistark/soru@main:docs
 
 Inputs: `folder`, `target`, `message`, `mode`, `yes`, `branch`, `pr`, `dry-run`, `engine` (default `native`), `token`, `author` (default the github-actions bot), `version` (default `latest`). Outputs: `ok`, `status`, `commit`, `pull-request-url`, `error-code` and the full `result` JSON. The step fails with soru's exit code. It installs soru with `cargo install` and caches it. Linux and macOS runners.
 
+### Agent skill
+
+[`skills/soru/SKILL.md`](skills/soru/SKILL.md) teaches a coding agent when to use soru, when plain git is better, and how to add files without deleting others. For Claude Code, Codex, Cursor and [others](https://github.com/vercel-labs/skills):
+
+```sh
+npx skills add anistark/soru
+```
+
 ### MCP server
 
 `soru mcp` serves three tools over stdio, so an AI agent can push, pull or check a folder in one call: `soru_push`, `soru_pull` and `soru_status`. It speaks the current MCP protocol (2026-07-28) and the older handshake-based versions. For example, with Claude Code:

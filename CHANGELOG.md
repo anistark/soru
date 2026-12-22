@@ -5,6 +5,7 @@ All notable changes to soru are listed here. The format follows [Keep a Changelo
 ## [Unreleased]
 
 ### Added
+- An [agent skill](https://anistark.github.io/soru/docs/automation/skill/), `npx skills add anistark/soru`: it teaches coding agents when soru is the right tool, which mode to push with and what to do about each error.
 - The default git engine works with just a token in the environment, as CI jobs and agents' sandboxes have: when git has no saved login for an HTTPS host, soru uses `SORU_TOKEN` or the host's own variable (`GH_TOKEN`, `GITLAB_TOKEN`, …), as the native engine does. Saved logins still come first. The token goes to that host only, never over plain `http://`, and git's credential helpers don't get to save it.
 - When a folder's first push deletes files that weren't in the folder (replace mode, the default), the summary says so and names them, and `--json` and MCP list them in `unseen_deletions`. The MCP tools' descriptions now tell agents to use `overlay` for adding files to a path that already has some.
 

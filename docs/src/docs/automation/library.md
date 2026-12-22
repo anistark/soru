@@ -2,7 +2,7 @@
 title: "Library"
 description: "Use soru from Rust: push, pull, status and doctor with options and typed reports."
 section: automation
-order: 4
+order: 5
 ---
 
 ## The soru crate

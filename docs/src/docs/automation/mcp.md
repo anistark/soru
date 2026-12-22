@@ -2,7 +2,7 @@
 title: "MCP server"
 description: "Let an AI agent push, pull and check a folder in one tool call."
 section: automation
-order: 3
+order: 4
 ---
 
 ## soru mcp
